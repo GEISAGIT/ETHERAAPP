@@ -294,10 +294,10 @@ function HRTimesheetContent() {
   };
 
   const calculateHours = (records: AttendanceRecord[], dayDate: Date, adjustment?: TimeAdjustment) => {
-    const clockIn = records.find(r => r.type === 'clock_in')?.timestamp?.toDate();
-    const clockOut = records.find(r => r.type === 'clock_out')?.timestamp?.toDate();
-    const breakStart = records.find(r => r.type === 'break_start')?.timestamp?.toDate();
-    const breakEnd = records.find(r => r.type === 'break_end')?.timestamp?.toDate();
+    const validRecords = records
+      .filter(r => r.timestamp)
+      .map(r => r.timestamp instanceof Timestamp ? r.timestamp.toDate() : new Date(r.timestamp))
+      .sort((a, b) => a.getTime() - b.getTime());
 
     const dayOfWeek = getDay(dayDate);
     const daySchedule = formData.workSchedule?.days[dayOfWeek];
@@ -314,9 +314,10 @@ function HRTimesheetContent() {
     }
 
     let workedMinutes = 0;
-    if (clockIn && clockOut) {
-      workedMinutes = differenceInMinutes(clockOut, clockIn);
-      if (breakStart && breakEnd) workedMinutes -= differenceInMinutes(breakEnd, breakStart);
+    for (let i = 0; i < validRecords.length; i += 2) {
+      if (validRecords[i + 1]) {
+        workedMinutes += differenceInMinutes(validRecords[i + 1], validRecords[i]);
+      }
     }
 
     if (adjustment && isWorkDay) {
