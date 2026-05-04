@@ -401,7 +401,7 @@ function HRTimesheetContent() {
       if (stats.balance > 0) totalCredits += stats.balance;
       if (stats.balance < 0) totalDebits += Math.abs(stats.balance);
 
-      if (stats.status === 'Falta') totalAbsences++;
+      if (stats.status === 'Falta' || day.adjustment?.type === 'absence') totalAbsences++;
       if (day.adjustment?.type === 'medical_certificate') totalCertificates++;
     });
 
