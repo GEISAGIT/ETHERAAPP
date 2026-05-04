@@ -787,10 +787,15 @@ function HRTimesheetContent() {
                     <TableBody>
                       {fullHistory.map((day) => {
                         const stats = calculateHours(day.records, day.date, day.adjustment);
-                        const clockIn = day.records.find(r => r.type === 'clock_in');
-                        const breakStart = day.records.find(r => r.type === 'break_start');
-                        const breakEnd = day.records.find(r => r.type === 'break_end');
-                        const clockOut = day.records.find(r => r.type === 'clock_out');
+                        const sortedRecords = [...day.records].sort((a,b) => {
+                          const tA = a.timestamp instanceof Timestamp ? a.timestamp.toDate().getTime() : new Date(a.timestamp).getTime();
+                          const tB = b.timestamp instanceof Timestamp ? b.timestamp.toDate().getTime() : new Date(b.timestamp).getTime();
+                          return tA - tB;
+                        });
+                        const clockIn = sortedRecords[0];
+                        const breakStart = sortedRecords[1];
+                        const breakEnd = sortedRecords[2];
+                        const clockOut = sortedRecords[3];
 
                         return (
                           <TableRow key={day.date.toISOString()} className={cn(stats.isWeekend && "bg-muted/30 print:bg-slate-50", "h-4 border-b border-black")}>
