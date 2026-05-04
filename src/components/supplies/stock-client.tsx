@@ -62,6 +62,7 @@ interface StockClientProps {
 
 export function StockClient({ stockData, catalogData, userProfile }: StockClientProps) {
   const [searchTerm, setSearchTerm] = useState('');
+  const [dashboardFilter, setDashboardFilter] = useState<'all' | 'lowStock' | 'expiringSoon' | 'expired'>('all');
   const [isAddOpen, setIsAddOpen] = useState(false);
   const [isEntryOpen, setIsEntryOpen] = useState(false);
   const [isEditOpen, setIsEditOpen] = useState(false);
@@ -110,6 +111,25 @@ export function StockClient({ stockData, catalogData, userProfile }: StockClient
     });
     return Object.values(groups).sort((a,b) => a.name.localeCompare(b.name));
   }, [filteredStock]);
+
+  const displayedGroups = useMemo(() => {
+    let result = groupedStock;
+    if (dashboardFilter === 'lowStock') {
+       result = result.filter(g => g.total <= g.minQuantity);
+    } else if (dashboardFilter === 'expired') {
+       const now = new Date();
+       result = result.filter(g => g.items.some(i => i.expiryDate && isBefore(i.expiryDate.toDate(), now)));
+    } else if (dashboardFilter === 'expiringSoon') {
+       const now = new Date();
+       const soon = addDays(now, 30);
+       result = result.filter(g => g.items.some(i => {
+         if (!i.expiryDate) return false;
+         const d = i.expiryDate.toDate();
+         return isBefore(d, soon) && !isBefore(d, now);
+       }));
+    }
+    return result;
+  }, [groupedStock, dashboardFilter]);
 
   const dashboardMetrics = useMemo(() => {
     let lowStock = 0;
@@ -193,7 +213,10 @@ export function StockClient({ stockData, catalogData, userProfile }: StockClient
         </header>
 
         <div className="grid grid-cols-1 md:grid-cols-3 gap-4 mb-2 mt-2">
-          <Card className="bg-amber-500/5 border-amber-500/20 shadow-sm backdrop-blur-sm">
+          <Card 
+            onClick={() => setDashboardFilter(prev => prev === 'lowStock' ? 'all' : 'lowStock')}
+            className={cn("bg-amber-500/5 border-amber-500/20 shadow-sm backdrop-blur-sm cursor-pointer transition-all hover:bg-amber-500/10", dashboardFilter === 'lowStock' && "ring-2 ring-amber-500")}
+          >
             <CardContent className="p-4 flex items-center justify-between">
               <div>
                 <p className="text-xs font-bold text-amber-900/80 uppercase tracking-widest mb-1">Baixo Estoque</p>
@@ -208,7 +231,10 @@ export function StockClient({ stockData, catalogData, userProfile }: StockClient
             </CardContent>
           </Card>
           
-          <Card className="bg-yellow-500/5 border-yellow-500/20 shadow-sm backdrop-blur-sm">
+          <Card 
+            onClick={() => setDashboardFilter(prev => prev === 'expiringSoon' ? 'all' : 'expiringSoon')}
+            className={cn("bg-yellow-500/5 border-yellow-500/20 shadow-sm backdrop-blur-sm cursor-pointer transition-all hover:bg-yellow-500/10", dashboardFilter === 'expiringSoon' && "ring-2 ring-yellow-500")}
+          >
             <CardContent className="p-4 flex items-center justify-between">
               <div>
                 <p className="text-xs font-bold text-yellow-900/80 uppercase tracking-widest mb-1">Vencendo em 30 Dias</p>
@@ -223,7 +249,10 @@ export function StockClient({ stockData, catalogData, userProfile }: StockClient
             </CardContent>
           </Card>
           
-          <Card className="bg-destructive/5 border-destructive/20 shadow-sm backdrop-blur-sm">
+          <Card 
+            onClick={() => setDashboardFilter(prev => prev === 'expired' ? 'all' : 'expired')}
+            className={cn("bg-destructive/5 border-destructive/20 shadow-sm backdrop-blur-sm cursor-pointer transition-all hover:bg-destructive/10", dashboardFilter === 'expired' && "ring-2 ring-destructive")}
+          >
             <CardContent className="p-4 flex items-center justify-between">
               <div>
                 <p className="text-xs font-bold text-destructive/80 uppercase tracking-widest mb-1">Itens Vencidos</p>
@@ -271,10 +300,10 @@ export function StockClient({ stockData, catalogData, userProfile }: StockClient
                     </TableRow>
                   </TableHeader>
                   <TableBody>
-                    {groupedStock.length === 0 ? (
-                      <TableRow><TableCell colSpan={7} className="h-24 text-center text-muted-foreground italic">Nenhum lote físico em estoque.</TableCell></TableRow>
+                    {displayedGroups.length === 0 ? (
+                      <TableRow><TableCell colSpan={7} className="h-24 text-center text-muted-foreground italic">Nenhum lote físico encontrado para este filtro.</TableCell></TableRow>
                     ) : (
-                      groupedStock.map((group) => (
+                      displayedGroups.map((group) => (
                         <React.Fragment key={group.code + group.name}>
                           <TableRow className="bg-muted/40 hover:bg-muted/40 border-t-2 border-primary/20">
                             <TableCell colSpan={4} className="py-3 pl-4">
