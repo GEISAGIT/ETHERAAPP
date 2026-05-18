@@ -12,36 +12,32 @@ export function initializeFirebase() {
     return getSdks(getApp());
   }
   
-  // For App Hosting, this will be automatically configured.
+  // Try auto-init (works on App Hosting runtime)
   try {
     const app = initializeApp();
     return getSdks(app);
   } catch (e) {
-    // This is expected to fail in a local dev environment if not on App Hosting.
-    // We'll then fall back to the explicit config.
-    if (process.env.NODE_ENV === "production") {
-        console.warn("Firebase auto-init failed, falling back to config", e);
+    // Expected to fail during local build or if not on App Hosting
+  }
+
+  // Fallback to config from env vars
+  if (firebaseConfig.apiKey) {
+    try {
+      const app = initializeApp(firebaseConfig);
+      return getSdks(app);
+    } catch (e) {
+      console.error("Firebase fallback init failed:", e);
     }
   }
 
-  // Fallback to local config, but only if the API key is present.
-  if (firebaseConfig.apiKey) {
-    const app = initializeApp(firebaseConfig);
-    return getSdks(app);
-  }
-
-  // If we're here, we're likely in a local dev environment without a .env.local file.
-  // We can't initialize Firebase, so we return nulls to avoid a crash.
-  console.error(
-    'Firebase API Key is missing. Please create a .env.local file with your Firebase project configuration.'
-  );
-
+  // If we're here, we're likely in a build environment without env vars
+  // Return nulls to allow the build to continue without crashing
   return {
     firebaseApp: null,
     auth: null,
     firestore: null,
     storage: null,
-  };
+  } as any;
 }
 
 

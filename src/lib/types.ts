@@ -174,7 +174,7 @@ export interface WorkSchedule {
   days: Record<number, DailySchedule>; // 0 (Dom) a 6 (Sab)
 }
 
-export type AdjustmentType = 'absence' | 'medical_certificate' | 'holiday' | 'day_off' | 'compensation' | 'other';
+export type AdjustmentType = 'absence' | 'medical_certificate' | 'holiday' | 'day_off' | 'compensation' | 'bank_reset' | 'other';
 
 export interface EmployeeDiscount {
   id: string;

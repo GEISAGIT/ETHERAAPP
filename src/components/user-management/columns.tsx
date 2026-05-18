@@ -41,10 +41,11 @@ const getInitials = (name: string | null | undefined) => {
     return name.substring(0, 2).toUpperCase();
 };
 
-const statusConfig: Record<UserStatus, { text: string; variant: "default" | "secondary" | "destructive", icon: React.ElementType }> = {
+const statusConfig: Record<string, { text: string; variant: "default" | "secondary" | "destructive", icon: React.ElementType }> = {
     active: { text: "Ativo", variant: "default", icon: CheckCircle },
     pending: { text: "Pendente", variant: "secondary", icon: Clock },
-    rejected: { text: "Rejeitado", variant: "destructive", icon: XCircle }
+    rejected: { text: "Inativo", variant: "destructive", icon: XCircle },
+    pending_termination: { text: "Desligamento", variant: "destructive", icon: Clock }
 }
 
 interface ColumnsProps {
@@ -96,7 +97,7 @@ export const columns = ({ onRoleChange, onStatusChange, currentUserId }: Columns
         header: 'Status',
         cell: ({ row }: { row: { original: UserManagement } }) => {
             const status = row.original.status || 'pending';
-            const config = statusConfig[status];
+            const config = statusConfig[status] || { text: status || 'Desconhecido', variant: "secondary", icon: Clock };
             return <Badge variant={config.variant} className={cn(status === 'active' && 'bg-emerald-600')}>{config.text}</Badge>
         },
         filterFn: (row: any, id: any, value: any) => {

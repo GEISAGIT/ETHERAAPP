@@ -9,9 +9,9 @@ import { Label } from '@/components/ui/label';
 import { Input } from '@/components/ui/input';
 import { Button } from '@/components/ui/button';
 import { useCollection, useFirestore, useUser, useMemoFirebase, updateDocumentNonBlocking, useStorage, addDocumentNonBlocking, deleteDocumentNonBlocking } from '@/firebase';
-import { collection, doc, query, Timestamp, serverTimestamp, where } from 'firebase/firestore';
+import { collection, doc, query, Timestamp, serverTimestamp, where, setDoc, deleteDoc } from 'firebase/firestore';
 import { ref, uploadBytes, getDownloadURL } from 'firebase/storage';
-import type { Employee, TimeAdjustment, AdjustmentType, WorkSchedule, WorkScheduleType, AttendanceRecord, AttendanceType, EmployeeDiscount } from '@/lib/types';
+import type { Employee, TimeAdjustment, AdjustmentType, WorkSchedule, WorkScheduleType, AttendanceRecord, AttendanceType, EmployeeDiscount, UserProfile } from '@/lib/types';
 import { useState, useMemo, useEffect, Suspense } from 'react';
 import { CalendarIcon, Loader2, Save, Plus, Trash2, UserCheck, UploadCloud, FileText, Download, Printer, Stethoscope, Edit, PlusCircle, MessageSquare, AlertTriangle, CheckCircle2, History } from 'lucide-react';
 import { format, differenceInMinutes, isSameDay, getDay, startOfMonth, endOfMonth, eachDayOfInterval } from 'date-fns';
@@ -64,6 +64,7 @@ const ADJUSTMENT_LABELS: Record<AdjustmentType, string> = {
   holiday: 'Feriado',
   day_off: 'Folga',
   compensation: 'Compensação',
+  bank_reset: 'Zeramento de Banco',
   other: 'Outro'
 };
 
@@ -99,6 +100,8 @@ function HRTimesheetContent() {
   const [isAdjDialogOpen, setIsAdjDialogOpen] = useState(false);
   const [adjDate, setAdjDate] = useState<Date>(new Date());
   const [adjType, setAdjType] = useState<AdjustmentType>('medical_certificate');
+  const [isRangeAdj, setIsRangeAdj] = useState(false);
+  const [adjEndDate, setAdjEndDate] = useState<Date>(new Date());
   const [adjNotes, setAdjNotes] = useState('');
   const [adjFile, setAdjFile] = useState<File | null>(null);
 
@@ -113,6 +116,9 @@ function HRTimesheetContent() {
   const [editPunchTime, setEditPunchTime] = useState('');
   const [editPunchNotes, setEditPunchNotes] = useState('');
 
+  const [isResetDialogOpen, setIsResetDialogOpen] = useState(false);
+  const [resetNotes, setResetNotes] = useState('');
+
   useEffect(() => {
     setIsClient(true);
     const urlId = searchParams.get('id');
@@ -125,6 +131,55 @@ function HRTimesheetContent() {
   }, [firestore, user]);
 
   const { data: employees, isLoading: employeesLoading } = useCollection<Employee>(employeesQuery);
+
+  const usersQuery = useMemoFirebase(() => {
+    if (!firestore || !user) return null;
+    return query(collection(firestore, 'users'));
+  }, [firestore, user]);
+
+  const { data: users } = useCollection<UserProfile>(usersQuery);
+
+  // Auto-heal any employee UID mismatches
+  useEffect(() => {
+    if (!firestore || !employees || !users) return;
+    
+    employees.forEach(async (employee) => {
+      if (employee.status !== 'active') return;
+      
+      const matchingUser = users.find(u => u.email?.toLowerCase() === employee.email?.toLowerCase() && u.status === 'active');
+      if (matchingUser && matchingUser.uid !== employee.id) {
+        console.log(`HEALING: Found mismatch for ${employee.email}. Employee ID: ${employee.id}, User UID: ${matchingUser.uid}`);
+        
+        try {
+          // 1. Copiar dados do funcionário para o UID do usuário correspondente
+          const newEmployeeData = {
+            ...employee,
+            id: matchingUser.uid,
+            updatedAt: serverTimestamp(),
+          };
+          
+          const newDocRef = doc(firestore, 'employees', matchingUser.uid);
+          await setDoc(newDocRef, newEmployeeData);
+          
+          // 2. Apagar documento do funcionário antigo com o ID incorreto/desatualizado
+          const oldDocRef = doc(firestore, 'employees', employee.id);
+          await deleteDoc(oldDocRef);
+          
+          // 3. Se o funcionário em questão era o selecionado, atualizar a seleção
+          if (selectedEmployeeId === employee.id) {
+            setSelectedEmployeeId(matchingUser.uid);
+          }
+          
+          toast({
+            title: "Sincronização de Cadastro",
+            description: `O cadastro de ${employee.fullName} foi associado corretamente à nova conta ativa.`
+          });
+        } catch (err) {
+          console.error("Erro ao sincronizar UID do funcionário:", err);
+        }
+      }
+    });
+  }, [employees, users, firestore, selectedEmployeeId, toast]);
 
   const selectedEmployee = useMemo(() =>
     employees?.find(e => e.id === selectedEmployeeId) || null
@@ -217,26 +272,76 @@ function HRTimesheetContent() {
       }
     }
 
-    const newAdj: TimeAdjustment = {
-      id: crypto.randomUUID(),
-      date: Timestamp.fromDate(adjDate),
+    const baseAdj = {
       type: adjType,
       description: adjNotes,
       attachmentUrl,
       attachmentName,
     };
 
-    const updatedAdj = [...(formData.adjustments || []), newAdj];
+    let newAdjustments: TimeAdjustment[] = [];
+
+    if (isRangeAdj) {
+      const days = eachDayOfInterval({ start: adjDate, end: adjEndDate });
+      newAdjustments = days.map(day => ({
+        ...baseAdj,
+        id: crypto.randomUUID(),
+        date: Timestamp.fromDate(day),
+      }));
+    } else {
+      newAdjustments = [{
+        ...baseAdj,
+        id: crypto.randomUUID(),
+        date: Timestamp.fromDate(adjDate),
+      }];
+    }
+
+    const updatedAdj = [...(formData.adjustments || []), ...newAdjustments];
     handleUpdateField('adjustments', updatedAdj);
 
     const employeeRef = doc(firestore, 'employees', selectedEmployeeId);
     updateDocumentNonBlocking(employeeRef, { adjustments: updatedAdj });
 
     setIsAdjDialogOpen(false);
+    setIsRangeAdj(false);
     setAdjNotes('');
     setAdjFile(null);
     setIsSaving(false);
-    toast({ title: 'Ocorrência lançada' });
+    toast({ title: isRangeAdj ? `${newAdjustments.length} ocorrências lançadas` : 'Ocorrência lançada' });
+  };
+
+  const handleResetBank = async () => {
+    if (!firestore || !selectedEmployeeId || !monthlySummary) return;
+    setIsSaving(true);
+
+    const minutesToReset = monthlySummary.balance;
+    if (minutesToReset === 0) {
+      toast({ title: 'Banco já está zerado', variant: 'default' });
+      setIsSaving(false);
+      setIsResetDialogOpen(false);
+      return;
+    }
+
+    // Criamos um ajuste de zeramento real
+    // A partir deste registro, o sistema reinicia os acumuladores no resumo mensal
+
+    const newAdj: TimeAdjustment = {
+      id: crypto.randomUUID(),
+      date: Timestamp.fromDate(new Date()), // No zeramento real, usamos a data de HOJE para começar a contar de agora
+      type: 'bank_reset',
+      description: `ZERAMENTO DE BANCO: ${resetNotes}`,
+    };
+
+    const updatedAdj = [...(formData.adjustments || []), newAdj];
+    handleUpdateField('adjustments', updatedAdj);
+
+    const employeeRef = doc(firestore, 'employees', selectedEmployeeId);
+    await updateDocumentNonBlocking(employeeRef, { adjustments: updatedAdj });
+
+    setIsResetDialogOpen(false);
+    setResetNotes('');
+    setIsSaving(false);
+    toast({ title: 'Banco de Horas Zerado' });
   };
 
   const handleManualPunch = () => {
@@ -321,12 +426,18 @@ function HRTimesheetContent() {
     }
 
     if (adjustment && isWorkDay) {
-      if (['medical_certificate', 'holiday', 'day_off'].includes(adjustment.type)) {
-        workedMinutes = expectedMinutes;
+      // Se houver qualquer ajuste que não seja 'falta injustificada', consideramos a jornada cumprida para fins de saldo
+      if (adjustment.type !== 'absence') {
+        workedMinutes = Math.max(workedMinutes, expectedMinutes);
       }
     }
 
     let balance = workedMinutes - expectedMinutes;
+
+    // Aplica ajuste de horas manuais (ex: para zerar banco)
+    if (adjustment?.hoursToAcknowledge) {
+      balance += (adjustment.hoursToAcknowledge * 60);
+    }
 
     // Tolerância de 10 minutos (Art. 58, § 1º da CLT)
     // Se o saldo do dia for de até 10 minutos (atrasos ou extras), consideramos como tempo neutro.
@@ -396,6 +507,15 @@ function HRTimesheetContent() {
     let totalCertificates = 0;
 
     fullHistory.forEach(day => {
+      // Se houver um zeramento de banco neste dia, limpamos os acumuladores anteriores
+      if (day.adjustment?.type === 'bank_reset') {
+        totalWorked = 0;
+        totalCredits = 0;
+        totalDebits = 0;
+        totalAbsences = 0;
+        totalCertificates = 0;
+      }
+
       const stats = calculateHours(day.records, day.date, day.adjustment);
       totalWorked += stats.worked;
       if (stats.balance > 0) totalCredits += stats.balance;
@@ -553,9 +673,47 @@ function HRTimesheetContent() {
             <DialogDescription>Ajuste o saldo de horas ou registre ausências legais.</DialogDescription>
           </DialogHeader>
           <div className="grid gap-4 py-4">
-            <div className="space-y-2">
-              <Label>Data</Label>
-              <Input type="date" value={format(adjDate, 'yyyy-MM-dd')} onChange={(e) => setAdjDate(new Date(e.target.value + 'T12:00:00'))} />
+            <div className="flex items-center justify-between space-x-2 bg-muted/30 p-3 rounded-lg border border-primary/10">
+              <div className="space-y-0.5">
+                <Label className="text-sm font-bold">Lançar Período</Label>
+                <p className="text-[10px] text-muted-foreground">Habilite para selecionar data inicial e final</p>
+              </div>
+              <Switch checked={isRangeAdj} onCheckedChange={setIsRangeAdj} />
+            </div>
+
+            <div className="grid grid-cols-2 gap-4">
+              <div className="space-y-2">
+                <Label>{isRangeAdj ? 'Data Inicial' : 'Data'}</Label>
+                <Input 
+                  type="date" 
+                  value={adjDate instanceof Date && !isNaN(adjDate.getTime()) ? format(adjDate, 'yyyy-MM-dd') : ''} 
+                  onChange={(e) => {
+                    const val = e.target.value;
+                    if (!val) return;
+                    const newDate = new Date(val + 'T12:00:00');
+                    if (!isNaN(newDate.getTime())) {
+                      setAdjDate(newDate);
+                    }
+                  }} 
+                />
+              </div>
+              {isRangeAdj && (
+                <div className="space-y-2">
+                  <Label>Data Final</Label>
+                  <Input 
+                    type="date" 
+                    value={adjEndDate instanceof Date && !isNaN(adjEndDate.getTime()) ? format(adjEndDate, 'yyyy-MM-dd') : ''} 
+                    onChange={(e) => {
+                      const val = e.target.value;
+                      if (!val) return;
+                      const newDate = new Date(val + 'T12:00:00');
+                      if (!isNaN(newDate.getTime())) {
+                        setAdjEndDate(newDate);
+                      }
+                    }} 
+                  />
+                </div>
+              )}
             </div>
             <div className="space-y-2">
               <Label>Tipo</Label>
@@ -584,6 +742,38 @@ function HRTimesheetContent() {
         </DialogContent>
       </Dialog>
 
+      <Dialog open={isResetDialogOpen} onOpenChange={setIsResetDialogOpen}>
+        <DialogContent>
+          <DialogHeader>
+            <DialogTitle>Zerar Banco de Horas</DialogTitle>
+            <DialogDescription>
+              Esta ação irá ignorar os créditos e débitos acumulados até o momento e reiniciará a contagem do saldo a partir de hoje.
+            </DialogDescription>
+          </DialogHeader>
+          <div className="grid gap-4 py-4">
+            <div className="space-y-2">
+              <Label>Justificativa do Zeramento</Label>
+              <Textarea 
+                value={resetNotes} 
+                onChange={(e) => setResetNotes(e.target.value)} 
+                placeholder="Ex: Pagamento em folha, acordo individual, etc..." 
+              />
+            </div>
+          </div>
+          <DialogFooter>
+            <Button variant="ghost" onClick={() => setIsResetDialogOpen(false)}>Cancelar</Button>
+            <Button 
+              variant="destructive" 
+              onClick={handleResetBank} 
+              disabled={isSaving || !resetNotes}
+            >
+              {isSaving ? <Loader2 className="mr-2 h-4 w-4 animate-spin" /> : null}
+              Confirmar e Zerar
+            </Button>
+          </DialogFooter>
+        </DialogContent>
+      </Dialog>
+
       <Dialog open={isManualPunchOpen} onOpenChange={setIsManualPunchOpen}>
         <DialogContent>
           <DialogHeader>
@@ -594,7 +784,18 @@ function HRTimesheetContent() {
             <div className="grid grid-cols-2 gap-4">
               <div className="space-y-2">
                 <Label>Data</Label>
-                <Input type="date" value={format(manualPunchDate, 'yyyy-MM-dd')} onChange={e => setManualPunchDate(new Date(e.target.value + 'T12:00:00'))} />
+                <Input 
+                  type="date" 
+                  value={manualPunchDate instanceof Date && !isNaN(manualPunchDate.getTime()) ? format(manualPunchDate, 'yyyy-MM-dd') : ''} 
+                  onChange={e => {
+                    const val = e.target.value;
+                    if (!val) return;
+                    const newDate = new Date(val + 'T12:00:00');
+                    if (!isNaN(newDate.getTime())) {
+                      setManualPunchDate(newDate);
+                    }
+                  }} 
+                />
               </div>
               <div className="space-y-2">
                 <Label>Horário</Label>
@@ -766,6 +967,9 @@ function HRTimesheetContent() {
                 <div className="flex gap-2">
                   <Button variant="outline" size="sm" onClick={() => setIsAdjDialogOpen(true)}>
                     <Stethoscope className="mr-2 h-4 w-4" /> Lançar Atestado/Falta
+                  </Button>
+                  <Button variant="outline" size="sm" className="text-amber-600 border-amber-200 hover:bg-amber-50" onClick={() => setIsResetDialogOpen(true)}>
+                    <History className="mr-2 h-4 w-4" /> Zerar Banco
                   </Button>
                 </div>
               </CardHeader>

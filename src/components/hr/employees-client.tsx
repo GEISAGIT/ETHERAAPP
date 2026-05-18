@@ -33,10 +33,12 @@ import { format } from 'date-fns';
 import { ptBR } from 'date-fns/locale';
 import Link from 'next/link';
 
-const statusConfig: Record<EmployeeStatus, { text: string; variant: "default" | "secondary" | "destructive" }> = {
+const statusConfig: Record<string, { text: string; variant: "default" | "secondary" | "destructive" }> = {
     active: { text: "Ativo", variant: "default" },
     inactive: { text: "Inativo", variant: "destructive" },
-    on_leave: { text: "Afastado", variant: "secondary" }
+    on_leave: { text: "Afastado", variant: "secondary" },
+    notice: { text: "Aviso Prévio", variant: "secondary" },
+    pending_termination: { text: "Desativação", variant: "destructive" }
 };
 
 const regimeLabels: Record<EmployeeRegime, string> = {
@@ -68,11 +70,13 @@ export function EmployeesClient({ data, isLoading, userProfile }: { data: Employ
   const canDelete = !!(isAdmin || userProfile?.permissions?.employees?.delete);
 
   const filteredData = useMemo(() => {
-    return data.filter(employee => 
-        employee.fullName.toLowerCase().includes(searchTerm.toLowerCase()) ||
-        employee.cpf.includes(searchTerm) ||
-        employee.position?.toLowerCase().includes(searchTerm.toLowerCase())
+    const result = data.filter(employee => 
+        (employee.fullName || '').toLowerCase().includes(searchTerm.toLowerCase()) ||
+        (employee.cpf || '').includes(searchTerm) ||
+        (employee.position || '').toLowerCase().includes(searchTerm.toLowerCase())
     );
+    // Sort alphabetically by name
+    return result.sort((a, b) => (a.fullName || '').localeCompare(b.fullName || ''));
   }, [data, searchTerm]);
 
   const handleEdit = (employee: Employee) => {

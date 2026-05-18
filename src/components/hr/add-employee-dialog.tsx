@@ -38,11 +38,13 @@ import { format } from 'date-fns';
 import { ptBR } from 'date-fns/locale';
 import { cn } from '@/lib/utils';
 import { useFirestore, useUser } from '@/firebase';
-import { collection, Timestamp, serverTimestamp, doc, setDoc } from 'firebase/firestore';
+import { collection, Timestamp, serverTimestamp, doc, setDoc, query, where, getDocs, updateDoc } from 'firebase/firestore';
 import { initializeApp, getApps, getApp } from 'firebase/app';
 import { getAuth, createUserWithEmailAndPassword, signOut, updateProfile } from 'firebase/auth';
 import { defaultPermissions } from '@/lib/data';
 import type { UserProfile, WorkSchedule } from '@/lib/types';
+import { reclaimUserInAuth } from '@/actions/auth-actions';
+
 
 const formSchema = z.object({
   fullName: z.string().min(3, 'O nome deve ter pelo menos 3 caracteres.'),
@@ -79,6 +81,8 @@ export function AddEmployeeDialog({ open, onOpenChange }: { open: boolean, onOpe
   const { user: adminUser } = useUser();
   const [showPassword, setShowPassword] = useState(false);
   const [hireDateInput, setHireDateInput] = useState("");
+  const [isReusing, setIsReusing] = useState(false);
+  const [existingId, setExistingId] = useState<string | null>(null);
 
   const form = useForm<FormValues>({
     resolver: zodResolver(formSchema),
@@ -124,6 +128,51 @@ export function AddEmployeeDialog({ open, onOpenChange }: { open: boolean, onOpe
       if (!isNaN(date.getTime()) && y > 1900 && d === date.getDate()) {
         form.setValue("hireDate", date, { shouldValidate: true });
       }
+    }
+  };
+
+  const handleReuseAccount = async () => {
+    if (!existingId || !firestore || !adminUser) return;
+    
+    const values = form.getValues();
+    try {
+      // 0. Atualiza o e-mail, senha e nome de exibição no Firebase Auth (Server Action)
+      const authResult = await reclaimUserInAuth(existingId, values.email, values.tempPassword, values.fullName);
+      if (!authResult.success) {
+        throw new Error(authResult.error);
+      }
+
+      // 1. Atualiza o perfil de acesso
+      await updateDoc(doc(firestore, 'users', existingId), {
+        displayName: values.fullName,
+        email: values.email,
+        status: 'active',
+        updatedAt: serverTimestamp(),
+      });
+
+      // 2. Atualiza os dados do funcionário
+      await updateDoc(doc(firestore, 'employees', existingId), {
+        fullName: values.fullName,
+        cpf: values.cpf,
+        email: values.email,
+        phone: values.phone || '',
+        position: values.position,
+        department: values.department || '',
+        status: 'active',
+        regimeType: values.regimeType,
+        overtimePolicy: values.overtimePolicy,
+        dismissalDate: null,
+        hireDate: values.hireDate ? Timestamp.fromDate(values.hireDate) : null,
+        updatedAt: serverTimestamp(),
+      });
+
+      toast({ title: 'Cadastro Reaproveitado', description: `A conta de ${values.email} foi atualizada para ${values.fullName}.` });
+      setIsReusing(false);
+      setExistingId(null);
+      onOpenChange(false);
+    } catch (error: any) {
+      console.error(error);
+      toast({ variant: 'destructive', title: 'Erro', description: `Não foi possível reaproveitar a conta: ${error.message || 'Erro desconhecido'}` });
     }
   };
 
@@ -184,10 +233,27 @@ export function AddEmployeeDialog({ open, onOpenChange }: { open: boolean, onOpe
       });
       onOpenChange(false);
     } catch (error: any) {
-      console.error(error);
-      let message = 'Erro ao criar conta.';
-      if (error.code === 'auth/email-already-in-use') message = 'E-mail já em uso.';
-      toast({ variant: 'destructive', title: 'Falha no Cadastro', description: message });
+      console.error("ERRO DETALHADO AO CRIAR FUNCIONÁRIO:", error);
+      if (error.code === 'auth/email-already-in-use') {
+        // Tenta achar o funcionário desligado que tinha esse e-mail
+        const q = query(collection(firestore, 'employees'), where('status', '==', 'inactive'));
+        const snapshot = await getDocs(q);
+        const inactiveEmp = snapshot.docs.find(d => d.data().email?.startsWith(values.email));
+        
+        if (inactiveEmp) {
+          setExistingId(inactiveEmp.id);
+          setIsReusing(true);
+          return;
+        }
+        
+        toast({ variant: 'destructive', title: 'Falha no Cadastro', description: 'E-mail já em uso por um usuário ativo.' });
+      } else {
+        toast({ 
+          variant: 'destructive', 
+          title: 'Falha no Cadastro', 
+          description: `Erro ao criar conta: ${error.message || 'Erro desconhecido'}` 
+        });
+      }
     }
   };
 
@@ -195,13 +261,30 @@ export function AddEmployeeDialog({ open, onOpenChange }: { open: boolean, onOpe
     <Dialog open={open} onOpenChange={onOpenChange}>
       <DialogContent className="sm:max-w-lg max-h-[90vh] overflow-y-auto">
         <DialogHeader>
-          <DialogTitle className="font-headline">Cadastrar Funcionário</DialogTitle>
+          <DialogTitle className="font-headline">
+            {isReusing ? 'Reaproveitar Conta Existente' : 'Cadastrar Funcionário'}
+          </DialogTitle>
           <DialogDescription>
-            Ao salvar, uma conta de acesso será criada. A escala padrão é 5x2 (08h-18h).
+            {isReusing 
+              ? `O e-mail ${form.getValues().email} já está no sistema como desligado. Deseja sobrescrever este cadastro com os dados de ${form.getValues().fullName}?` 
+              : 'Ao salvar, uma conta de acesso será criada. A escala padrão é 5x2 (08h-18h).'}
           </DialogDescription>
         </DialogHeader>
-        <Form {...form}>
-          <form onSubmit={form.handleSubmit(onSubmit)} className="space-y-4">
+        
+        {isReusing ? (
+          <div className="py-4 space-y-4">
+            <div className="bg-amber-50 border border-amber-200 p-4 rounded-md text-sm text-amber-800">
+              <p className="font-bold mb-1">Atenção ao Histórico:</p>
+              <p>Ao reaproveitar a conta, o histórico de pontos e atividades do antigo funcionário passará a aparecer com o nome de <strong>{form.getValues().fullName}</strong>.</p>
+            </div>
+            <DialogFooter>
+              <Button type="button" variant="ghost" onClick={() => { setIsReusing(false); setExistingId(null); }}>Cancelar</Button>
+              <Button type="button" onClick={handleReuseAccount}>Sim, Reaproveitar e Salvar</Button>
+            </DialogFooter>
+          </div>
+        ) : (
+          <Form {...form}>
+            <form onSubmit={form.handleSubmit(onSubmit)} className="space-y-4">
             <FormField
               control={form.control}
               name="fullName"
@@ -385,8 +468,9 @@ export function AddEmployeeDialog({ open, onOpenChange }: { open: boolean, onOpe
                 Cadastrar Funcionário
               </Button>
             </DialogFooter>
-          </form>
-        </Form>
+            </form>
+          </Form>
+        )}
       </DialogContent>
     </Dialog>
   );
