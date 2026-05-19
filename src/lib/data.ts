@@ -28,6 +28,8 @@ export const defaultPermissions: Record<'admin' | 'user', Permissions> = {
     patients: fullCrud,
     calendar: fullCrud,
     consultations: fullCrud,
+    professionals: fullCrud,
+    specialties: fullCrud,
   },
   user: {
     home: viewOnly,
@@ -52,6 +54,8 @@ export const defaultPermissions: Record<'admin' | 'user', Permissions> = {
     patients: { view: true, create: true, edit: true, delete: false },
     calendar: { view: true, create: true, edit: true, delete: false },
     consultations: { view: true, create: true, edit: true, delete: false },
+    professionals: { view: true, create: true, edit: true, delete: false },
+    specialties: { view: true, create: true, edit: true, delete: false },
   },
 };
 

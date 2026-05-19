@@ -37,7 +37,8 @@ import {
   Tag,
   UserRoundPlus,
   CalendarDays,
-  Stethoscope
+  Stethoscope,
+  Award
 } from 'lucide-react';
 import Link from 'next/link';
 import { useUser, useFirestore } from '@/firebase';
@@ -76,6 +77,8 @@ const operationMenuItems = [
   { key: 'calendar' as MenuItemKey, href: '/operations/calendar', label: 'Agenda', icon: CalendarDays },
   { key: 'activities' as MenuItemKey, href: '/activities', label: 'Gestão de Atividades', icon: ClipboardList },
   { key: 'patients' as MenuItemKey, href: '/operations/patients', label: 'Cadastro de Pacientes', icon: UserRoundPlus },
+  { key: 'professionals' as MenuItemKey, href: '/operations/professionals', label: 'Cadastro de Médicos', icon: Stethoscope },
+  { key: 'specialties' as MenuItemKey, href: '/operations/specialties', label: 'Cadastro de Especialidades', icon: Award },
 ];
 
 const managementMenuItems = [
@@ -107,6 +110,7 @@ export function AppSidebar() {
     if (isAdminMaster) return items;
     if (!userProfile) return items.filter(item => item.key === 'profile' || item.key === 'home');
     return items.filter(item => {
+        if (userProfile.role === 'admin') return true;
         const pagePermissions = userProfile.permissions?.[item.key as keyof Permissions];
         if (pagePermissions && typeof pagePermissions === 'object' && 'view' in pagePermissions) {
           return pagePermissions.view === true;

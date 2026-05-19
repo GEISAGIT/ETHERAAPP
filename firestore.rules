@@ -156,6 +156,20 @@ service cloud.firestore {
       allow delete: if isMaster() || hasPermission('employees', 'delete') || hasPermission('hrTimesheet', 'delete');
     }
     
+    match /professionals/{docId} { 
+      allow read: if isSignedIn() && (isMaster() || hasPermission('professionals', 'view') || hasPermission('calendar', 'view')); 
+      allow create: if isMaster() || hasPermission('professionals', 'create');
+      allow update: if isMaster() || hasPermission('professionals', 'edit');
+      allow delete: if isMaster() || hasPermission('professionals', 'delete');
+    }
+
+    match /specialties/{docId} { 
+      allow read: if isSignedIn(); 
+      allow create: if isMaster() || hasPermission('specialties', 'create') || hasPermission('professionals', 'create');
+      allow update: if isMaster() || hasPermission('specialties', 'edit') || hasPermission('professionals', 'edit');
+      allow delete: if isMaster() || hasPermission('specialties', 'delete') || hasPermission('professionals', 'delete');
+    }
+    
     match /roles/{docId} { 
       allow read: if isSignedIn(); 
       allow write: if isMaster(); 

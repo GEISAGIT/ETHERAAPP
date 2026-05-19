@@ -41,7 +41,7 @@ import { ptBR } from 'date-fns/locale';
 import { Popover, PopoverContent, PopoverTrigger } from '@/components/ui/popover';
 import { Command, CommandEmpty, CommandGroup, CommandInput, CommandItem, CommandList } from '@/components/ui/command';
 import { Calendar } from '@/components/ui/calendar';
-import type { Patient, UserManagement } from '@/lib/types';
+import type { Patient, Professional } from '@/lib/types';
 
 const formSchema = z.object({
   patientId: z.string().min(1, 'Selecione um paciente.'),
@@ -67,13 +67,13 @@ export function AddAppointmentDialog({ open, onOpenChange }: { open: boolean, on
     return query(collection(firestore, 'patients'), orderBy('fullName', 'asc'));
   }, [firestore, open]);
 
-  const usersQuery = useMemoFirebase(() => {
+  const professionalsQuery = useMemoFirebase(() => {
     if (!firestore || !open) return null;
-    return query(collection(firestore, 'users'), orderBy('displayName', 'asc'));
+    return query(collection(firestore, 'professionals'), orderBy('fullName', 'asc'));
   }, [firestore, open]);
 
   const { data: patients } = useCollection<Patient>(patientsQuery);
-  const { data: users } = useCollection<UserManagement>(usersQuery);
+  const { data: professionals } = useCollection<Professional>(professionalsQuery);
 
   const form = useForm<FormValues>({
     resolver: zodResolver(formSchema),
@@ -100,7 +100,7 @@ export function AddAppointmentDialog({ open, onOpenChange }: { open: boolean, on
 
     try {
       const selectedPatient = patients?.find(p => p.id === values.patientId);
-      const selectedProfessional = users?.find(u => u.uid === values.professionalId);
+      const selectedProfessional = professionals?.find(p => p.id === values.professionalId);
 
       const [startH, startM] = values.startTime.split(':').map(Number);
       const [endH, endM] = values.endTime.split(':').map(Number);
@@ -113,7 +113,7 @@ export function AddAppointmentDialog({ open, onOpenChange }: { open: boolean, on
         patientName: selectedPatient?.fullName || 'Paciente',
         patientPhone: selectedPatient?.phone || '',
         professionalId: values.professionalId,
-        professionalName: selectedProfessional?.displayName || 'Profissional',
+        professionalName: selectedProfessional?.fullName || 'Profissional',
         serviceName: values.serviceName,
         startTime: Timestamp.fromDate(startTime),
         endTime: Timestamp.fromDate(endTime),
@@ -202,8 +202,8 @@ export function AddAppointmentDialog({ open, onOpenChange }: { open: boolean, on
                   <Select onValueChange={field.onChange} value={field.value}>
                     <FormControl><SelectTrigger><SelectValue placeholder="Selecione..." /></SelectTrigger></FormControl>
                     <SelectContent>
-                      {users?.map(u => (
-                        <SelectItem key={u.uid} value={u.uid}>{u.displayName}</SelectItem>
+                      {professionals?.filter(p => p.status === 'active').map(p => (
+                        <SelectItem key={p.id} value={p.id}>{p.fullName}</SelectItem>
                       ))}
                     </SelectContent>
                   </Select>

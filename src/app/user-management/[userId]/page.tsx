@@ -53,6 +53,9 @@ const modules: ModuleConfig[] = [
       { key: 'calendar', label: 'Agenda Interativa' },
       { key: 'activities', label: 'Gestão de Atividades' },
       { key: 'patients', label: 'Cadastro de Pacientes' },
+      { key: 'professionals', label: 'Cadastro de Médicos' },
+      { key: 'specialties', label: 'Cadastro de Especialidades' },
+      { key: 'consultations', label: 'Atendimento Clínico' },
     ]
   },
   {

@@ -99,6 +99,8 @@ export type Permissions = {
   patients: CrudActions;
   calendar: CrudActions;
   consultations: CrudActions;
+  professionals: CrudActions;
+  specialties: CrudActions;
   // Administração
   upload: CrudActions;
   userManagement: CrudActions;
@@ -499,3 +501,28 @@ export type Consultation = {
   createdAt: Timestamp;
   updatedAt: Timestamp;
 };
+
+export type ProfessionalStatus = 'active' | 'inactive';
+
+export type Professional = {
+  id: string;
+  fullName: string;
+  email?: string;
+  phone?: string;
+  crm?: string;
+  specialty?: string;
+  status: ProfessionalStatus;
+  userId?: string;
+  createdAt: Timestamp;
+  updatedAt: Timestamp;
+};
+
+export type Specialty = {
+  id: string;
+  name: string;
+  description?: string;
+  createdAt: Timestamp;
+  updatedAt: Timestamp;
+};
+
+
