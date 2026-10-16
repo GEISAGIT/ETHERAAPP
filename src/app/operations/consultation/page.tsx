@@ -4,7 +4,7 @@ import { AppLayout } from '@/components/layout/app-layout';
 import { ConsultationClient } from '@/components/operations/consultation-client';
 import { useCollection, useFirestore, useUser, useMemoFirebase, useDoc } from '@/firebase';
 import { collection, query, doc, where, Timestamp, orderBy } from 'firebase/firestore';
-import type { Appointment, Consultation, UserProfile } from '@/lib/types';
+import type { Appointment, Consultation, UserProfile, Patient } from '@/lib/types';
 import { Loader2, AlertCircle } from 'lucide-react';
 import { Suspense, useMemo } from 'react';
 import { startOfDay, endOfDay } from 'date-fns';
@@ -50,7 +50,14 @@ function ConsultationPageContent() {
 
   const { data: consultations, isLoading: consultationsLoading } = useCollection<Consultation>(consultationsQuery);
 
-  if (profileLoading || (canView && (appointmentsLoading || consultationsLoading))) {
+  const patientsQuery = useMemoFirebase(() => {
+    if (!firestore || !user || !canView) return null;
+    return collection(firestore, 'patients');
+  }, [firestore, user, canView]);
+
+  const { data: patients, isLoading: patientsLoading } = useCollection<Patient>(patientsQuery);
+
+  if (profileLoading || (canView && (appointmentsLoading || consultationsLoading || patientsLoading))) {
     return <div className="flex h-[400px] items-center justify-center"><Loader2 className="h-8 w-8 animate-spin text-primary" /></div>;
   }
 
@@ -68,6 +75,7 @@ function ConsultationPageContent() {
     <ConsultationClient 
       appointments={appointments ?? []} 
       consultations={consultations ?? []}
+      patients={patients ?? []}
       userProfile={userProfile} 
     />
   );

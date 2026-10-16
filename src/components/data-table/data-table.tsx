@@ -1,6 +1,6 @@
 'use client';
 
-import { useState } from 'react';
+import { useState, useEffect } from 'react';
 import {
   Table,
   TableHeader,
@@ -10,15 +10,13 @@ import {
   TableCell,
 } from '@/components/ui/table';
 import { DataTablePagination } from './data-table-pagination';
-import type { Transaction } from '@/lib/types';
-
 
 interface DataTableProps<TData, TValue> {
   columns: any[]; 
   data: TData[];
 }
 
-export function DataTable<TData extends Transaction, TValue>({
+export function DataTable<TData, TValue>({
   columns,
   data,
 }: DataTableProps<TData, TValue>) {
@@ -36,7 +34,7 @@ export function DataTable<TData extends Transaction, TValue>({
   }
 
   // Reset page index when data changes to avoid being on a non-existent page
-  useState(() => {
+  useEffect(() => {
     setPageIndex(0);
   }, [data]);
 

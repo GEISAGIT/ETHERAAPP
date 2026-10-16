@@ -49,7 +49,7 @@ import { useMemo } from 'react';
 import { Collapsible, CollapsibleContent, CollapsibleTrigger } from '@/components/ui/collapsible';
 
 const homeItem = { key: 'home' as MenuItemKey, href: '/home', label: 'Início', icon: Home };
-const dashboardItem = { key: 'dashboard' as MenuItemKey, href: '/dashboard', label: 'Painel Geral', icon: LayoutDashboard };
+const dashboardItem = { key: 'dashboard' as MenuItemKey, href: '/dashboard', label: 'Painel Gerencial', icon: LayoutDashboard };
 
 const financialMenuItems = [
   { key: 'transactions' as MenuItemKey, href: '/transactions', label: 'Transações', icon: ArrowRightLeft },
@@ -106,7 +106,7 @@ export function AppSidebar() {
   
   const filterMenuItems = (items: any[]) => {
     const emailLower = user?.email?.toLowerCase();
-    const isAdminMaster = emailLower === 'grupodallax@gmail.com' || emailLower === 'vasin71888@him6.com';
+    const isAdminMaster = emailLower === 'grupodallax@gmail.com' || emailLower === 'vasin71888@him6.com' || emailLower === 'angeloricardo_9@hotmail.com';
     if (isAdminMaster) return items;
     if (!userProfile) return items.filter(item => item.key === 'profile' || item.key === 'home');
     return items.filter(item => {

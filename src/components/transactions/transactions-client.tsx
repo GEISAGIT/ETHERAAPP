@@ -46,7 +46,9 @@ export function TransactionsClient({ data, contracts, expenses, userProfile, isL
   const canCreate = !!(isAdmin || userProfile?.permissions?.transactions.create);
 
   const allCategories = useMemo(() => {
-    const categories = data.map(item => item.category);
+    const categories = data
+      .map(item => item.category)
+      .filter((cat): cat is string => Boolean(cat && cat.trim()));
     return ['all', ...Array.from(new Set(categories))];
   }, [data]);
 

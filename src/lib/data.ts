@@ -85,3 +85,12 @@ export const defaultExpenseCategoryGroups: Omit<ExpenseCategoryGroup, 'id'>[] = 
         categories: []
     },
 ];
+
+export const defaultIncomeCategories = [
+  'Consultas',
+  'Procedimentos',
+  'Planos de Saúde',
+  'Particular',
+  'Outros'
+];
+

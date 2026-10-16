@@ -38,11 +38,18 @@ import { Button } from '@/components/ui/button';
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card';
 import { Badge } from '@/components/ui/badge';
 import { cn } from '@/lib/utils';
-import type { Appointment, AppointmentStatus, UserProfile } from '@/lib/types';
+import type { Appointment, AppointmentStatus, UserProfile, Professional } from '@/lib/types';
 import { AddAppointmentDialog } from './add-appointment-dialog';
 import { AppointmentDetailsDialog } from './appointment-details-dialog';
 import { Popover, PopoverContent, PopoverTrigger } from '@/components/ui/popover';
 import { Calendar } from '@/components/ui/calendar';
+import {
+  Select,
+  SelectContent,
+  SelectItem,
+  SelectTrigger,
+  SelectValue,
+} from '@/components/ui/select';
 
 const STATUS_CONFIG: Record<AppointmentStatus, { label: string; color: string; border: string; bg: string }> = {
   scheduled: { label: 'Agendado', color: 'text-blue-700', border: 'border-blue-200', bg: 'bg-blue-50' },
@@ -58,15 +65,23 @@ type ViewMode = 'month' | 'week' | 'day';
 
 interface CalendarClientProps {
   appointments: Appointment[];
+  professionals: Professional[];
   userProfile: UserProfile | null | undefined;
 }
 
-export function CalendarClient({ appointments, userProfile }: CalendarClientProps) {
+export function CalendarClient({ appointments, professionals = [], userProfile }: CalendarClientProps) {
   const [currentDate, setCurrentDate] = useState(new Date());
   const [viewMode, setViewMode] = useState<ViewMode>('week');
+  const [selectedProfessionalFilter, setSelectedProfessionalFilter] = useState<string>('all');
   const [isAddOpen, setIsAddOpen] = useState(false);
   const [selectedAppointment, setSelectedAppointment] = useState<Appointment | null>(null);
   const [isDetailsOpen, setIsDetailsOpen] = useState(false);
+  const [initialAppointmentData, setInitialAppointmentData] = useState<{
+    professionalId?: string;
+    date?: Date;
+    startTime?: string;
+    endTime?: string;
+  } | undefined>(undefined);
 
   // Navegação
   const next = () => {
@@ -101,7 +116,11 @@ export function CalendarClient({ appointments, userProfile }: CalendarClientProp
   const hours = Array.from({ length: 15 }, (_, i) => i + 7); // 07:00 as 21:00
 
   const getAppointmentsForDay = (day: Date) => {
-    return appointments.filter(app => isSameDay(app.startTime.toDate(), day));
+    return appointments.filter(app => {
+      if (!isSameDay(app.startTime.toDate(), day)) return false;
+      if (selectedProfessionalFilter === 'all') return true;
+      return app.professionalId === selectedProfessionalFilter;
+    });
   };
 
   const renderMonthView = () => {
@@ -247,9 +266,205 @@ export function CalendarClient({ appointments, userProfile }: CalendarClientProp
     );
   };
 
+  const activeProfessionals = useMemo(() => {
+    const list = (professionals || []).filter(p => p.status === 'active');
+    if (selectedProfessionalFilter === 'all') return list;
+    return list.filter(p => p.id === selectedProfessionalFilter);
+  }, [professionals, selectedProfessionalFilter]);
+
+  const hourToMinutes = (timeStr: string): number => {
+    if (!timeStr) return 0;
+    const [h, m] = timeStr.split(':').map(Number);
+    return h * 60 + (m || 0);
+  };
+
+  const timeSlots = useMemo(() => {
+    const slots: string[] = [];
+    for (let h = 7; h < 21; h++) {
+      slots.push(`${h.toString().padStart(2, '0')}:00`);
+      slots.push(`${h.toString().padStart(2, '0')}:30`);
+    }
+    return slots;
+  }, []);
+
+  const handleBookSlot = (professionalId: string, timeStr: string, intervalMin: number = 30) => {
+    const [h, m] = timeStr.split(':').map(Number);
+    const date = new Date(currentDate);
+    date.setHours(h);
+    date.setMinutes(m);
+    
+    // Calculate end time
+    const endMinutes = h * 60 + m + intervalMin;
+    const endH = Math.floor(endMinutes / 60);
+    const endM = endMinutes % 60;
+    const endTimeStr = `${endH.toString().padStart(2, '0')}:${endM.toString().padStart(2, '0')}`;
+
+    setInitialAppointmentData({
+      professionalId,
+      date,
+      startTime: timeStr,
+      endTime: endTimeStr,
+    });
+    setIsAddOpen(true);
+  };
+
+  const renderDayViewByProfessional = () => {
+    const dayOfWeek = currentDate.getDay(); // 0 is Sunday, 1 is Monday, etc.
+
+    if (activeProfessionals.length === 0) {
+      return (
+        <div className="flex flex-col items-center justify-center h-[400px] border border-dashed rounded-lg bg-card p-6 text-center">
+          <Users className="h-12 w-12 text-muted-foreground mb-4" />
+          <h3 className="text-lg font-bold">Nenhum médico ativo cadastrado</h3>
+          <p className="text-muted-foreground text-sm max-w-sm mt-1">
+            Cadastre ou ative médicos/profissionais no módulo de Médicos para visualizar suas agendas aqui.
+          </p>
+        </div>
+      );
+    }
+
+    return (
+      <div className="border rounded-lg bg-card shadow-sm overflow-hidden flex flex-col h-[700px]">
+        <div className="flex-1 overflow-auto">
+          <table className="w-full border-collapse table-fixed">
+            <thead className="sticky top-0 z-30 bg-muted/95 border-b backdrop-blur">
+              <tr>
+                <th className="w-24 p-3 text-center text-xs font-bold text-muted-foreground uppercase border-r sticky left-0 bg-muted/95 z-40">
+                  Horário
+                </th>
+                {activeProfessionals.map((prof) => (
+                  <th key={prof.id} className="min-w-[220px] p-3 text-left border-r last:border-r-0">
+                    <div className="flex flex-col">
+                      <span className="text-sm font-bold text-primary truncate leading-tight flex items-center gap-1.5">
+                        <div className="h-2 w-2 rounded-full bg-emerald-500" />
+                        {prof.fullName}
+                      </span>
+                      <span className="text-[11px] font-medium text-muted-foreground truncate mt-0.5">
+                        {prof.specialty || "Clínico Geral"} • CRM {prof.crm || "N/A"}
+                      </span>
+                    </div>
+                  </th>
+                ))}
+              </tr>
+            </thead>
+            <tbody className="divide-y">
+              {timeSlots.map((time) => {
+                const slotMin = hourToMinutes(time);
+                const slotEndMin = slotMin + 30;
+
+                return (
+                  <tr key={time} className="hover:bg-muted/5 transition-colors">
+                    <td className="p-2.5 text-center text-xs font-mono font-bold text-muted-foreground border-r sticky left-0 bg-card z-20 shadow-[2px_0_5px_-2px_rgba(0,0,0,0.05)]">
+                      {time}
+                    </td>
+                    
+                    {activeProfessionals.map((prof) => {
+                      const av = prof.availability?.[dayOfWeek];
+                      const isAvailableDay = av?.active === true;
+                      let isDoctorAvailable = false;
+                      
+                      if (isAvailableDay && av) {
+                        const startMin = hourToMinutes(av.start);
+                        const endMin = hourToMinutes(av.end);
+                        isDoctorAvailable = slotMin >= startMin && slotMin < endMin;
+                      }
+
+                      const dayApps = appointments.filter(app => 
+                        app.professionalId === prof.id && 
+                        isSameDay(app.startTime.toDate(), currentDate)
+                      );
+
+                      const startingApp = dayApps.find(app => {
+                        const start = app.startTime.toDate();
+                        const appStartMin = start.getHours() * 60 + start.getMinutes();
+                        return appStartMin >= slotMin && appStartMin < slotEndMin;
+                      });
+
+                      if (startingApp) {
+                        const appEnd = startingApp.endTime.toDate();
+                        const appStart = startingApp.startTime.toDate();
+                        const durationMin = (appEnd.getTime() - appStart.getTime()) / 60000;
+                        const rowSpan = Math.max(1, Math.ceil(durationMin / 30));
+
+                        return (
+                          <td 
+                            key={prof.id} 
+                            rowSpan={rowSpan} 
+                            className="p-1 border-r last:border-r-0 align-top"
+                          >
+                            <div
+                              onClick={() => { setSelectedAppointment(startingApp); setIsDetailsOpen(true); }}
+                              className={cn(
+                                "w-full h-full p-2.5 rounded border-l-4 shadow-sm cursor-pointer text-left transition-all hover:ring-2 hover:ring-primary/20 flex flex-col justify-between",
+                                STATUS_CONFIG[startingApp.status].bg,
+                                STATUS_CONFIG[startingApp.status].border,
+                                STATUS_CONFIG[startingApp.status].color
+                              )}
+                              style={{ minHeight: `${rowSpan * 45 - 8}px` }}
+                            >
+                              <div className="font-bold text-xs truncate leading-tight">{startingApp.patientName}</div>
+                              <div className="flex flex-wrap items-center justify-between gap-1 mt-1.5 text-[10px] opacity-90 font-medium">
+                                <div className="flex items-center gap-1 shrink-0">
+                                  <Clock className="h-3 w-3" />
+                                  <span>{format(appStart, 'HH:mm')} - {format(appEnd, 'HH:mm')}</span>
+                                </div>
+                                <Badge variant="outline" className={cn("text-[9px] py-0 px-1 border-current uppercase tracking-wider scale-90 origin-right shrink-0", STATUS_CONFIG[startingApp.status].color)}>
+                                  {STATUS_CONFIG[startingApp.status].label}
+                                </Badge>
+                              </div>
+                              {startingApp.serviceName && (
+                                <div className="text-[9px] font-bold uppercase tracking-wide opacity-75 mt-1 border-t pt-1 border-current/10 truncate">
+                                  {startingApp.serviceName}
+                                </div>
+                              )}
+                            </div>
+                          </td>
+                        );
+                      }
+
+                      const isCovered = dayApps.some(app => {
+                        const start = app.startTime.toDate();
+                        const end = app.endTime.toDate();
+                        const appStartMin = start.getHours() * 60 + start.getMinutes();
+                        const appEndMin = end.getHours() * 60 + end.getMinutes();
+                        return appStartMin < slotMin && appEndMin > slotMin;
+                      });
+
+                      if (isCovered) {
+                        return null;
+                      }
+
+                      return (
+                        <td key={prof.id} className="p-1 border-r last:border-r-0 align-middle">
+                          {isDoctorAvailable ? (
+                            <button
+                              onClick={() => handleBookSlot(prof.id, time, av?.intervalMinutes || 30)}
+                              className="w-full h-full min-h-[40px] flex items-center justify-center gap-1.5 py-1.5 px-3 rounded text-xs font-semibold border border-dashed border-emerald-300 bg-emerald-500/5 text-emerald-600 dark:border-emerald-800 dark:bg-emerald-500/5 dark:text-emerald-400 hover:bg-emerald-500/10 hover:border-emerald-400 dark:hover:border-emerald-600 transition-all cursor-pointer"
+                            >
+                              <Plus className="h-3.5 w-3.5" />
+                              <span>{time}</span>
+                            </button>
+                          ) : (
+                            <div className="w-full h-full min-h-[40px] flex items-center justify-center py-1.5 px-3 rounded text-xs font-medium text-muted-foreground/40 bg-muted/20 dark:bg-muted/10 select-none">
+                              <span>Sem agenda</span>
+                            </div>
+                          )}
+                        </td>
+                      );
+                    })}
+                  </tr>
+                );
+              })}
+            </tbody>
+          </table>
+        </div>
+      </div>
+    );
+  };
+
   return (
     <div className="space-y-6 h-full flex flex-col">
-      <AddAppointmentDialog open={isAddOpen} onOpenChange={setIsAddOpen} />
+      <AddAppointmentDialog open={isAddOpen} onOpenChange={setIsAddOpen} initialData={initialAppointmentData} />
       {selectedAppointment && (
         <AppointmentDetailsDialog 
           open={isDetailsOpen} 
@@ -312,24 +527,79 @@ export function CalendarClient({ appointments, userProfile }: CalendarClientProp
 
           <Button variant="outline" size="sm" onClick={goToToday} className="h-9 font-bold px-4">Hoje</Button>
           
-          <Button onClick={() => setIsAddOpen(true)} className="h-9 font-bold">
+          <Button onClick={() => { setInitialAppointmentData(undefined); setIsAddOpen(true); }} className="h-9 font-bold">
             <Plus className="mr-2 h-4 w-4" /> Novo Agendamento
           </Button>
         </div>
       </header>
 
-      {/* Legenda rápida */}
-      <div className="flex flex-wrap gap-4 px-1">
-        {Object.entries(STATUS_CONFIG).map(([key, config]) => (
-          <div key={key} className="flex items-center gap-1.5 text-[10px] font-bold uppercase tracking-tight text-muted-foreground">
-            <div className={cn("h-2.5 w-2.5 rounded-full", config.bg, "border", config.border)} />
-            {config.label}
-          </div>
-        ))}
-      </div>
+      <div className="flex flex-col xl:flex-row gap-6 flex-1 min-h-0">
+        {/* Painel Esquerdo: Mini Calendário e Legenda */}
+        <aside className="w-full xl:w-72 shrink-0 space-y-4">
+          <Card className="shadow-sm border border-primary/10 overflow-hidden">
+            <CardHeader className="p-3 pb-0">
+              <CardTitle className="text-xs font-bold uppercase tracking-wider text-muted-foreground flex items-center gap-1.5">
+                <CalendarIcon className="h-4 w-4 text-primary" /> Mini Calendário
+              </CardTitle>
+            </CardHeader>
+            <CardContent className="p-2 flex justify-center">
+              <Calendar 
+                mode="single" 
+                selected={currentDate} 
+                onSelect={(d) => d && setCurrentDate(d)} 
+                locale={ptBR} 
+                className="w-full p-1"
+              />
+            </CardContent>
+          </Card>
 
-      <div className="flex-1 min-h-0">
-        {viewMode === 'month' ? renderMonthView() : renderTimeGrid()}
+          <Card className="shadow-sm border border-primary/10 p-4 space-y-3">
+            <h4 className="text-xs font-bold uppercase tracking-wider text-muted-foreground flex items-center gap-1.5">
+              <Users className="h-3.5 w-3.5 text-primary" /> Filtrar por Profissional
+            </h4>
+            <Select 
+              value={selectedProfessionalFilter} 
+              onValueChange={setSelectedProfessionalFilter}
+            >
+              <SelectTrigger className="w-full text-xs h-9 bg-background">
+                <SelectValue placeholder="Todos os Médicos" />
+              </SelectTrigger>
+              <SelectContent>
+                <SelectItem value="all" className="text-xs font-semibold">
+                  👥 Todos os Profissionais ({professionals.filter(p => p.status === 'active').length})
+                </SelectItem>
+                {professionals
+                  .filter(p => p.status === 'active')
+                  .map(p => (
+                    <SelectItem key={p.id} value={p.id} className="text-xs">
+                      {p.fullName} ({p.specialty || 'Geral'})
+                    </SelectItem>
+                  ))}
+              </SelectContent>
+            </Select>
+          </Card>
+
+          <Card className="shadow-sm border border-primary/10 p-4 space-y-3">
+            <h4 className="text-xs font-bold uppercase tracking-wider text-muted-foreground flex items-center gap-1.5">
+              <Filter className="h-3.5 w-3.5 text-primary" /> Status dos Agendamentos
+            </h4>
+            <div className="grid grid-cols-1 gap-2">
+              {Object.entries(STATUS_CONFIG).map(([key, config]) => (
+                <div key={key} className="flex items-center gap-2 text-xs font-medium text-foreground/80">
+                  <div className={cn("h-3 w-3 rounded-full shrink-0", config.bg, "border", config.border)} />
+                  <span>{config.label}</span>
+                </div>
+              ))}
+            </div>
+          </Card>
+        </aside>
+
+        {/* Área Principal da Agenda */}
+        <main className="flex-1 min-w-0">
+          {viewMode === 'month' && renderMonthView()}
+          {viewMode === 'week' && renderTimeGrid()}
+          {viewMode === 'day' && renderDayViewByProfessional()}
+        </main>
       </div>
     </div>
   );

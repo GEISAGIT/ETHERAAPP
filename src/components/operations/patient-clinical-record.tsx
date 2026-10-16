@@ -133,7 +133,7 @@ export function PatientClinicalRecord({ patientId, consultations }: PatientClini
             {/* Linha do Tempo de Evolução */}
             <div className="space-y-4">
               <h3 className="font-bold text-sm uppercase tracking-widest text-primary flex items-center gap-2">
-                <History className="h-4 w-4" /> Evolução Clínica Cronológica
+                <History className="h-4 w-4" /> Evolução Clínica Cronológica & Histórico Prontuário
               </h3>
               
               <div className="space-y-6 relative before:absolute before:inset-0 before:ml-5 before:-translate-x-px before:h-full before:w-0.5 before:bg-gradient-to-b before:from-primary/20 before:via-primary/20 before:to-transparent">
@@ -145,31 +145,76 @@ export function PatientClinicalRecord({ patientId, consultations }: PatientClini
                       <div className="absolute left-0 mt-1 h-10 w-10 rounded-full border-2 border-primary/20 bg-background flex items-center justify-center shrink-0 group-hover:border-primary group-hover:scale-110 transition-all z-10">
                         <FileText className="h-5 w-5 text-primary" />
                       </div>
-                      <Card className="ml-12 flex-1 hover:shadow-md transition-all border-primary/10">
-                        <CardHeader className="py-3 px-4 bg-muted/20">
-                          <div className="flex justify-between items-center">
-                            <CardTitle className="text-sm font-bold">{format(cons.date.toDate(), "dd 'de' MMMM 'de' yyyy", { locale: ptBR })}</CardTitle>
-                            <Badge variant="secondary" className="text-[9px] uppercase tracking-tighter">{cons.professionalName}</Badge>
+                      <Card className="ml-12 flex-1 hover:shadow-md transition-all border-primary/10 overflow-hidden">
+                        <CardHeader className="py-3 px-4 bg-muted/30 flex flex-row items-center justify-between border-b">
+                          <div>
+                            <CardTitle className="text-sm font-bold">{format(cons.date.toDate(), "dd 'de' MMMM 'de' yyyy 'às' HH:mm", { locale: ptBR })}</CardTitle>
+                            <CardDescription className="text-xs">Atendimento com Dr(a). {cons.professionalName}</CardDescription>
                           </div>
+                          {cons.diagnosis && (
+                            <Badge variant="outline" className="text-xs font-semibold bg-primary/5 text-primary border-primary/20">
+                              {cons.diagnosis}
+                            </Badge>
+                          )}
                         </CardHeader>
                         <CardContent className="p-4 space-y-4">
+                          {/* Sinais vitais se houver */}
+                          {cons.vitals && (cons.vitals.bloodPressure || cons.vitals.heartRate || cons.vitals.weight) && (
+                            <div className="flex flex-wrap items-center gap-3 p-2.5 rounded-lg bg-primary/5 border text-xs">
+                              {cons.vitals.bloodPressure && <span><strong>PA:</strong> {cons.vitals.bloodPressure}</span>}
+                              {cons.vitals.heartRate && <span><strong>FC:</strong> {cons.vitals.heartRate} bpm</span>}
+                              {cons.vitals.temperature && <span><strong>Temp:</strong> {cons.vitals.temperature} °C</span>}
+                              {cons.vitals.weight && <span><strong>Peso:</strong> {cons.vitals.weight} Kg</span>}
+                            </div>
+                          )}
+
                           <div className="space-y-1">
-                            <p className="text-[10px] font-bold uppercase text-muted-foreground">Evolução do Dia:</p>
-                            <p className="text-sm leading-relaxed text-foreground/90">{cons.evolution}</p>
+                            <p className="text-[10px] font-bold uppercase text-primary tracking-wider">Evolução do Dia:</p>
+                            <p className="text-sm leading-relaxed text-foreground/90 whitespace-pre-line">{cons.evolution}</p>
                           </div>
                           
                           <div className="grid grid-cols-1 md:grid-cols-2 gap-4 pt-3 border-t border-dashed">
-                            <div>
-                              <p className="text-[10px] font-bold uppercase text-muted-foreground">Diagnóstico:</p>
-                              <p className="text-xs font-medium italic">{cons.diagnosis}</p>
-                            </div>
                             {cons.prescription && (
-                              <div>
-                                <p className="text-[10px] font-bold uppercase text-primary">Prescrição / Conduta:</p>
-                                <p className="text-xs">{cons.prescription}</p>
+                              <div className="bg-emerald-50/50 dark:bg-emerald-950/20 p-2.5 rounded-lg border border-emerald-200/50">
+                                <p className="text-[10px] font-bold uppercase text-emerald-700">Prescrição Médica:</p>
+                                <p className="text-xs font-mono whitespace-pre-line text-emerald-950 dark:text-emerald-300 mt-1">{cons.prescription}</p>
+                              </div>
+                            )}
+
+                            {cons.labExamsRequested && (
+                              <div className="bg-blue-50/50 dark:bg-blue-950/20 p-2.5 rounded-lg border border-blue-200/50">
+                                <p className="text-[10px] font-bold uppercase text-blue-700">Exames Solicitados:</p>
+                                <p className="text-xs font-mono whitespace-pre-line text-blue-950 dark:text-blue-300 mt-1">{cons.labExamsRequested}</p>
+                              </div>
+                            )}
+
+                            {cons.reportsAndCertificates && (
+                              <div className="bg-amber-50/50 dark:bg-amber-950/20 p-2.5 rounded-lg border border-amber-200/50">
+                                <p className="text-[10px] font-bold uppercase text-amber-700">Atestados / Laudos:</p>
+                                <p className="text-xs whitespace-pre-line text-amber-950 dark:text-amber-300 mt-1">{cons.reportsAndCertificates}</p>
+                              </div>
+                            )}
+
+                            {cons.referrals && (
+                              <div className="bg-purple-50/50 dark:bg-purple-950/20 p-2.5 rounded-lg border border-purple-200/50">
+                                <p className="text-[10px] font-bold uppercase text-purple-700">Encaminhamentos:</p>
+                                <p className="text-xs whitespace-pre-line text-purple-950 dark:text-purple-300 mt-1">{cons.referrals}</p>
                               </div>
                             )}
                           </div>
+
+                          {cons.productsUsed && cons.productsUsed.length > 0 && (
+                            <div className="pt-2 border-t text-xs">
+                              <p className="text-[10px] font-bold uppercase text-cyan-700 mb-1">Insumos Utilizados:</p>
+                              <div className="flex flex-wrap gap-1.5">
+                                {cons.productsUsed.map((prod: any, pIdx: number) => (
+                                  <Badge key={pIdx} variant="secondary" className="text-[10px] bg-cyan-50 text-cyan-800 border-cyan-200">
+                                    {prod.name} ({prod.qty}x)
+                                  </Badge>
+                                ))}
+                              </div>
+                            </div>
+                          )}
                         </CardContent>
                       </Card>
                     </div>

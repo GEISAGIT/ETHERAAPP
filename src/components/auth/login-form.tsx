@@ -30,7 +30,7 @@ export function LoginForm() {
     if (!firestore) return null;
     const userDocRef = doc(firestore, 'users', user.uid);
     const emailLower = user.email?.toLowerCase();
-    const isAdminEmail = emailLower === 'grupodallax@gmail.com' || emailLower === 'vasin71888@him6.com';
+    const isAdminEmail = emailLower === 'grupodallax@gmail.com' || emailLower === 'vasin71888@him6.com' || emailLower === 'angeloricardo_9@hotmail.com';
     const defaultPhotoUrl = 'https://firebasestorage.googleapis.com/v0/b/clinicflow-api-banc-3871-3813b.appspot.com/o/uploads%2FjZm8ue98mEO7A0GSDTmExq8HYD82%2Fsimbolo_semfundo_verdeclaro.png?alt=media';
 
     try {

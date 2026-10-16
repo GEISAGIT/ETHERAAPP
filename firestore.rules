@@ -9,13 +9,14 @@ service cloud.firestore {
     function isMaster() {
       return isSignedIn() && (
         request.auth.token.email == 'grupodallax@gmail.com' || 
-        request.auth.token.email == 'vasin71888@him6.com'
+        request.auth.token.email == 'vasin71888@him6.com' || 
+        request.auth.token.email == 'angeloricardo_9@hotmail.com'
       );
     }
 
     function hasPermission(page, action) {
       let userPath = /databases/$(database)/documents/users/$(request.auth.uid);
-      let userDoc = exists(userPath) ? get(userPath).data : null;
+      let userDoc = exists(userPath) ? get(userPath).data : {};
       
       return isMaster() || (
         userDoc != null && (
@@ -86,11 +87,17 @@ service cloud.firestore {
     }
 
     match /attendanceRecords/{recordId} {
-      allow read, write: if isSignedIn() && (request.auth.uid == resource.data.employeeId || isMaster() || hasPermission('timeTracking', 'view'));
+      allow read: if isSignedIn() && (isMaster() || hasPermission('timeTracking', 'view') || (resource != null && request.auth.uid == resource.data.employeeId));
+      allow create: if isSignedIn() && (isMaster() || hasPermission('timeTracking', 'create') || request.auth.uid == request.resource.data.employeeId);
+      allow update: if isSignedIn() && (isMaster() || hasPermission('timeTracking', 'edit') || (resource != null && request.auth.uid == resource.data.employeeId));
+      allow delete: if isSignedIn() && (isMaster() || hasPermission('timeTracking', 'delete'));
     }
 
     match /timeEntries/{entryId} {
-      allow read, write: if isSignedIn() && (request.auth.uid == resource.data.userId || isMaster() || hasPermission('timeTracking', 'view'));
+      allow read: if isSignedIn() && (isMaster() || hasPermission('timeTracking', 'view') || (resource != null && request.auth.uid == resource.data.userId));
+      allow create: if isSignedIn() && (isMaster() || hasPermission('timeTracking', 'create') || request.auth.uid == request.resource.data.userId);
+      allow update: if isSignedIn() && (isMaster() || hasPermission('timeTracking', 'edit') || (resource != null && request.auth.uid == resource.data.userId));
+      allow delete: if isSignedIn() && (isMaster() || hasPermission('timeTracking', 'delete'));
     }
 
     match /incomes/{docId} {

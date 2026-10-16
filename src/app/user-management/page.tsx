@@ -19,7 +19,7 @@ export default function UserManagementPage() {
   const { data: userProfile, isLoading: isProfileLoading } = useDoc<UserProfile>(userDocRef);
   
   const emailLower = user?.email?.toLowerCase();
-  const isAdminMaster = emailLower === 'grupodallax@gmail.com' || emailLower === 'vasin71888@him6.com';
+  const isAdminMaster = emailLower === 'grupodallax@gmail.com' || emailLower === 'vasin71888@him6.com' || emailLower === 'angeloricardo_9@hotmail.com';
   const isAdmin = isAdminMaster || userProfile?.role === 'admin';
 
   const usersQuery = useMemoFirebase(() => {

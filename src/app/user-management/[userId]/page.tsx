@@ -28,7 +28,7 @@ const modules: ModuleConfig[] = [
     title: 'Financeiro',
     icon: Wallet,
     permissions: [
-      { key: 'dashboard', label: 'Painel Geral' },
+      { key: 'dashboard', label: 'Painel Gerencial' },
       { key: 'transactions', label: 'Transações' },
       { key: 'contracts', label: 'Cadastro de Contratos' },
       { key: 'expenses', label: 'Classificação de Despesas' },

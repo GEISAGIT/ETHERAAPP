@@ -155,7 +155,11 @@ export function PatientsClient({ patients, userProfile }: { patients: Patient[],
                   <TableCell>
                     <div className="flex flex-col text-xs">
                       <span className="font-mono">{patient.cpf}</span>
-                      <span className="text-muted-foreground">{format(patient.birthDate.toDate(), 'dd/MM/yyyy')}</span>
+                      <span className="text-muted-foreground">
+                        {patient.birthDate && typeof patient.birthDate.toDate === 'function' 
+                          ? format(patient.birthDate.toDate(), 'dd/MM/yyyy') 
+                          : 'Não informada'}
+                      </span>
                     </div>
                   </TableCell>
                   <TableCell>

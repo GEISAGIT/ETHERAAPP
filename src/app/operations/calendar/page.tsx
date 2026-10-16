@@ -4,7 +4,7 @@ import { AppLayout } from '@/components/layout/app-layout';
 import { CalendarClient } from '@/components/calendar/calendar-client';
 import { useCollection, useFirestore, useUser, useMemoFirebase, useDoc } from '@/firebase';
 import { collection, query, doc } from 'firebase/firestore';
-import type { Appointment, UserProfile } from '@/lib/types';
+import type { Appointment, UserProfile, Professional } from '@/lib/types';
 import { Loader2, AlertCircle } from 'lucide-react';
 import { Suspense } from 'react';
 
@@ -27,9 +27,15 @@ function CalendarPageContent() {
     return query(collection(firestore, 'appointments'));
   }, [firestore, user, canView]);
 
-  const { data: appointments, isLoading: appointmentsLoading } = useCollection<Appointment>(appointmentsQuery);
+  const professionalsQuery = useMemoFirebase(() => {
+    if (!firestore || !user || !canView) return null;
+    return query(collection(firestore, 'professionals'));
+  }, [firestore, user, canView]);
 
-  if (profileLoading || (canView && appointmentsLoading)) {
+  const { data: appointments, isLoading: appointmentsLoading } = useCollection<Appointment>(appointmentsQuery);
+  const { data: professionals, isLoading: professionalsLoading } = useCollection<Professional>(professionalsQuery);
+
+  if (profileLoading || (canView && (appointmentsLoading || professionalsLoading))) {
     return <div className="flex h-[400px] items-center justify-center"><Loader2 className="h-8 w-8 animate-spin text-primary" /></div>;
   }
 
@@ -46,6 +52,7 @@ function CalendarPageContent() {
   return (
     <CalendarClient 
       appointments={appointments ?? []} 
+      professionals={professionals ?? []}
       userProfile={userProfile} 
     />
   );

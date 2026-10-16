@@ -151,11 +151,25 @@ export function ProfessionalsClient({ professionals, userProfile }: { profession
                       </div>
                       <div className="flex flex-col">
                         <span className="font-bold text-foreground">{prof.fullName}</span>
+                        {prof.cpf && (
+                          <span className="text-xs text-muted-foreground font-mono">
+                            CPF: {prof.cpf}
+                          </span>
+                        )}
                       </div>
                     </div>
                   </TableCell>
                   <TableCell>
-                    <span className="font-mono text-sm">{prof.crm || 'Não informado'}</span>
+                    <div className="flex flex-col text-sm">
+                      <span className="font-mono font-medium">
+                        {prof.councilNumber ? `${prof.council || 'CRM'}-${prof.councilState || ''} ${prof.councilNumber}`.trim() : (prof.crm || 'Não informado')}
+                      </span>
+                      {prof.rqe && (
+                        <span className="text-xs text-muted-foreground font-mono">
+                          RQE: {prof.rqe}
+                        </span>
+                      )}
+                    </div>
                   </TableCell>
                   <TableCell>
                     <span className="text-sm">{prof.specialty || 'Não informada'}</span>

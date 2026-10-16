@@ -176,7 +176,7 @@ export interface WorkSchedule {
   days: Record<number, DailySchedule>; // 0 (Dom) a 6 (Sab)
 }
 
-export type AdjustmentType = 'absence' | 'medical_certificate' | 'holiday' | 'day_off' | 'compensation' | 'bank_reset' | 'other';
+export type AdjustmentType = 'absence' | 'medical_certificate' | 'holiday' | 'day_off' | 'compensation' | 'bank_reset' | 'bank_payout' | 'other';
 
 export interface EmployeeDiscount {
   id: string;
@@ -452,6 +452,7 @@ export type Patient = {
     phone: string;
   };
   status: PatientStatus;
+  isPreRegistration?: boolean;
   createdAt: Timestamp;
   updatedAt: Timestamp;
   createdBy: string;
@@ -504,15 +505,30 @@ export type Consultation = {
 
 export type ProfessionalStatus = 'active' | 'inactive';
 
+export type ProfessionalAvailabilityDay = {
+  active: boolean;
+  start: string; // HH:mm
+  end: string;   // HH:mm
+  interval: number; // minutes
+};
+
+export type ProfessionalAvailability = Record<number, ProfessionalAvailabilityDay>;
+
 export type Professional = {
   id: string;
   fullName: string;
+  cpf?: string;
   email?: string;
   phone?: string;
-  crm?: string;
+  crm?: string; // Legacy / combined register field
+  council?: string; // e.g. CRM, CRO, CRP, COREN, CREFITO, RMS, etc.
+  councilNumber?: string;
+  councilState?: string;
+  rqe?: string;
   specialty?: string;
   status: ProfessionalStatus;
   userId?: string;
+  availability?: ProfessionalAvailability;
   createdAt: Timestamp;
   updatedAt: Timestamp;
 };

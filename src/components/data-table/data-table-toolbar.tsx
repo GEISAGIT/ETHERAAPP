@@ -94,7 +94,7 @@ export function DataTableToolbar({
                     <SelectValue placeholder="Categoria" />
                 </SelectTrigger>
                 <SelectContent>
-                    {allCategories.map(category => (
+                    {allCategories.filter(category => Boolean(category && category.trim())).map(category => (
                         <SelectItem key={category} value={category}>
                             {category === 'all' ? 'Todas as Categorias' : category}
                         </SelectItem>

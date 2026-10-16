@@ -147,7 +147,7 @@ export function AddTransactionDialog() {
   const { data: expenseCategoryGroups } = useCollection<ExpenseCategoryGroup>(expenseCategoryGroupsQuery);
 
   const incomeCategoryOptions = useMemo(() => {
-    return incomeCategories?.map(c => c.name).sort() ?? [];
+    return incomeCategories?.map(c => c.name).filter((name): name is string => Boolean(name && name.trim())).sort() ?? [];
   }, [incomeCategories]);
 
   const expenseClassificationOptions = useMemo(() => {
@@ -161,23 +161,23 @@ export function AddTransactionDialog() {
           category: category.name
         }))
       )
-    ).filter((value, index, self) => self.findIndex(t => t.label === value.label) === index)
+    ).filter((value, index, self) => Boolean(value.value && value.value.trim()) && self.findIndex(t => t.label === value.label) === index)
      .sort((a, b) => a.label.localeCompare(b.label));
   }, [expenseCategoryGroups]);
 
-  const groupOptions = useMemo(() => expenseCategoryGroups?.map(g => g.name) ?? [], [expenseCategoryGroups]);
+  const groupOptions = useMemo(() => expenseCategoryGroups?.map(g => g.name).filter((name): name is string => Boolean(name && name.trim())) ?? [], [expenseCategoryGroups]);
   
   const categoryOptions = useMemo(() => {
     if (!selectedGroup) return [];
     const group = expenseCategoryGroups?.find(g => g.name === selectedGroup);
-    return group?.categories.map(c => c.name) ?? [];
+    return group?.categories.map(c => c.name).filter((name): name is string => Boolean(name && name.trim())) ?? [];
   }, [selectedGroup, expenseCategoryGroups]);
 
   const descriptionOptions = useMemo(() => {
     if (!selectedGroup || !selectedCategory) return [];
     const group = expenseCategoryGroups?.find(g => g.name === selectedGroup);
     const category = group?.categories.find(c => c.name === selectedCategory);
-    return category?.subCategories.map(sc => sc.name) ?? [];
+    return category?.subCategories.map(sc => sc.name).filter((name): name is string => Boolean(name && name.trim())) ?? [];
   }, [selectedGroup, selectedCategory, expenseCategoryGroups]);
 
   const handleExpenseSelection = (currentValue: string) => {

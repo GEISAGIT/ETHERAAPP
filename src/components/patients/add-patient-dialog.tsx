@@ -48,7 +48,7 @@ const formSchema = z.object({
   rg: z.string().optional(),
   birthDate: z.date({ required_error: 'Data de nascimento é obrigatória.' }),
   gender: z.enum(['male', 'female', 'other', 'not_informed'] as const),
-  bloodType: z.enum(['A+', 'A-', 'B+', 'B-', 'AB+', 'AB-', 'O+', 'O-'] as const).optional(),
+  bloodType: z.enum(['A+', 'A-', 'B+', 'B-', 'AB+', 'AB-', 'O+', 'O-'] as const).optional().or(z.literal('')),
   motherName: z.string().optional(),
   email: z.string().email('E-mail inválido.').optional().or(z.literal('')),
   phone: z.string().min(10, 'Telefone obrigatório.'),
@@ -68,7 +68,7 @@ const formSchema = z.object({
   insuranceProvider: z.string().optional(),
   insurancePlan: z.string().optional(),
   insuranceCardNumber: z.string().optional(),
-  insuranceExpiration: z.date().optional(),
+  insuranceExpiration: z.date().optional().nullable(),
   // Emergency
   emergencyName: z.string().optional(),
   emergencyRelation: z.string().optional(),
@@ -83,6 +83,7 @@ export function AddPatientDialog({ open, onOpenChange, patient }: { open: boolea
   const firestore = useFirestore();
   const { user } = useUser();
   const [activeTab, setActiveTab] = useState('basic');
+  const [birthDateInput, setBirthDateInput] = useState('');
 
   const form = useForm<FormValues>({
     resolver: zodResolver(formSchema),
@@ -101,36 +102,62 @@ export function AddPatientDialog({ open, onOpenChange, patient }: { open: boolea
     },
   });
 
+  const birthDateValue = form.watch('birthDate');
+
+  useEffect(() => {
+    if (birthDateValue) {
+      setBirthDateInput(format(birthDateValue, 'dd/MM/yyyy'));
+    } else {
+      setBirthDateInput('');
+    }
+  }, [birthDateValue]);
+
+  const handleBirthDateInputChange = (e: React.ChangeEvent<HTMLInputElement>) => {
+    const val = e.target.value;
+    setBirthDateInput(val);
+
+    const parts = val.split('/');
+    if (parts.length === 3 && parts[2].length === 4) {
+      const d = parseInt(parts[0], 10);
+      const m = parseInt(parts[1], 10) - 1;
+      const y = parseInt(parts[2], 10);
+      const date = new Date(y, m, d);
+      if (!isNaN(date.getTime()) && y >= 1900 && y <= new Date().getFullYear() && d === date.getDate()) {
+        form.setValue('birthDate', date, { shouldValidate: true });
+      }
+    }
+  };
+
   useEffect(() => {
     if (patient && open) {
       form.reset({
-        fullName: patient.fullName,
-        cpf: patient.cpf,
+        fullName: patient.fullName || '',
+        cpf: patient.cpf || '',
         rg: patient.rg || '',
-        birthDate: patient.birthDate.toDate(),
-        gender: patient.gender,
-        bloodType: patient.bloodType,
+        birthDate: patient.birthDate && typeof patient.birthDate.toDate === 'function' ? patient.birthDate.toDate() : new Date(),
+        gender: patient.gender || 'not_informed',
+        bloodType: patient.bloodType || undefined,
         motherName: patient.motherName || '',
         email: patient.email || '',
-        phone: patient.phone,
-        zipCode: patient.address.zipCode,
-        street: patient.address.street,
-        number: patient.address.number,
-        complement: patient.address.complement || '',
-        district: patient.address.district,
-        city: patient.address.city,
-        state: patient.address.state,
+        phone: patient.phone || '',
+        zipCode: patient.address?.zipCode || '',
+        street: patient.address?.street || '',
+        number: patient.address?.number || '',
+        complement: patient.address?.complement || '',
+        district: patient.address?.district || '',
+        city: patient.address?.city || '',
+        state: patient.address?.state || 'SP',
         allergies: patient.allergies || '',
         chronicConditions: patient.chronicConditions || '',
         clinicalNotes: patient.clinicalNotes || '',
         insuranceProvider: patient.insurance?.provider || '',
         insurancePlan: patient.insurance?.plan || '',
         insuranceCardNumber: patient.insurance?.cardNumber || '',
-        insuranceExpiration: patient.insurance?.expirationDate?.toDate(),
+        insuranceExpiration: patient.insurance?.expirationDate && typeof patient.insurance.expirationDate.toDate === 'function' ? patient.insurance.expirationDate.toDate() : undefined,
         emergencyName: patient.emergencyContact?.name || '',
         emergencyRelation: patient.emergencyContact?.relation || '',
         emergencyPhone: patient.emergencyContact?.phone || '',
-        status: patient.status,
+        status: patient.status || 'active',
       });
     } else if (!open) {
       form.reset();
@@ -144,37 +171,38 @@ export function AddPatientDialog({ open, onOpenChange, patient }: { open: boolea
     const patientData = {
       fullName: values.fullName,
       cpf: values.cpf,
-      rg: values.rg,
+      rg: values.rg || '',
       birthDate: Timestamp.fromDate(values.birthDate),
-      gender: values.gender,
-      bloodType: values.bloodType,
-      motherName: values.motherName,
-      email: values.email,
-      phone: values.phone,
+      gender: values.gender || 'not_informed',
+      bloodType: values.bloodType || '',
+      motherName: values.motherName || '',
+      email: values.email || '',
+      phone: values.phone || '',
       address: {
-        zipCode: values.zipCode,
-        street: values.street,
-        number: values.number,
-        complement: values.complement,
-        district: values.district,
-        city: values.city,
-        state: values.state,
+        zipCode: values.zipCode || '',
+        street: values.street || '',
+        number: values.number || '',
+        complement: values.complement || '',
+        district: values.district || '',
+        city: values.city || '',
+        state: values.state || '',
       },
-      allergies: values.allergies,
-      chronicConditions: values.chronicConditions,
-      clinicalNotes: values.clinicalNotes,
+      allergies: values.allergies || '',
+      chronicConditions: values.chronicConditions || '',
+      clinicalNotes: values.clinicalNotes || '',
       insurance: {
-        provider: values.insuranceProvider,
-        plan: values.insurancePlan,
-        cardNumber: values.insuranceCardNumber,
+        provider: values.insuranceProvider || '',
+        plan: values.insurancePlan || '',
+        cardNumber: values.insuranceCardNumber || '',
         expirationDate: values.insuranceExpiration ? Timestamp.fromDate(values.insuranceExpiration) : null,
       },
       emergencyContact: {
-        name: values.emergencyName,
-        relation: values.emergencyRelation,
-        phone: values.emergencyPhone,
+        name: values.emergencyName || '',
+        relation: values.emergencyRelation || '',
+        phone: values.emergencyPhone || '',
       },
-      status: values.status,
+      status: values.status || 'active',
+      isPreRegistration: false,
       updatedAt: serverTimestamp(),
       updatedBy: user.uid,
     };
@@ -194,7 +222,8 @@ export function AddPatientDialog({ open, onOpenChange, patient }: { open: boolea
       }
       onOpenChange(false);
     } catch (error) {
-      toast({ variant: 'destructive', title: 'Erro ao salvar' });
+      console.error('Erro ao salvar paciente:', error);
+      toast({ variant: 'destructive', title: 'Erro ao salvar paciente' });
     }
   };
 
@@ -233,17 +262,41 @@ export function AddPatientDialog({ open, onOpenChange, patient }: { open: boolea
                   <FormField control={form.control} name="birthDate" render={({ field }) => (
                     <FormItem className="flex flex-col mt-2">
                       <FormLabel>Data de Nascimento</FormLabel>
-                      <Popover modal>
-                        <PopoverTrigger asChild>
-                          <Button variant="outline" className={cn("pl-3 text-left font-normal", !field.value && "text-muted-foreground")}>
-                            {field.value ? format(field.value, "dd/MM/yyyy") : <span>DD/MM/AAAA</span>}
-                            <CalendarIcon className="ml-auto h-4 w-4 opacity-50" />
-                          </Button>
-                        </PopoverTrigger>
-                        <PopoverContent className="w-auto p-0" align="start">
-                          <Calendar mode="single" selected={field.value} onSelect={field.onChange} disabled={(date) => date > new Date()} initialFocus locale={ptBR} />
-                        </PopoverContent>
-                      </Popover>
+                      <div className="flex gap-2">
+                        <FormControl>
+                          <Input 
+                            placeholder="DD/MM/AAAA (ex: 15/08/1985)"
+                            value={birthDateInput}
+                            onChange={handleBirthDateInputChange}
+                            className="flex-1"
+                          />
+                        </FormControl>
+                        <Popover modal>
+                          <PopoverTrigger asChild>
+                            <Button variant="outline" size="icon" className="shrink-0" title="Selecionar no calendário">
+                              <CalendarIcon className="h-4 w-4 opacity-50" />
+                            </Button>
+                          </PopoverTrigger>
+                          <PopoverContent className="w-auto p-0" align="start">
+                            <Calendar 
+                              mode="single" 
+                              selected={field.value} 
+                              onSelect={(date) => {
+                                if (date) {
+                                  field.onChange(date);
+                                  setBirthDateInput(format(date, "dd/MM/yyyy"));
+                                }
+                              }} 
+                              disabled={(date) => date > new Date()} 
+                              captionLayout="dropdown-buttons"
+                              fromYear={1920}
+                              toYear={new Date().getFullYear()}
+                              initialFocus 
+                              locale={ptBR} 
+                            />
+                          </PopoverContent>
+                        </Popover>
+                      </div>
                       <FormMessage />
                     </FormItem>
                   )} />
@@ -364,7 +417,7 @@ export function AddPatientDialog({ open, onOpenChange, patient }: { open: boolea
                           </Button>
                         </PopoverTrigger>
                         <PopoverContent className="w-auto p-0" align="start">
-                          <Calendar mode="single" selected={field.value} onSelect={field.onChange} initialFocus locale={ptBR} />
+                          <Calendar mode="single" selected={field.value ?? undefined} onSelect={field.onChange} captionLayout="dropdown-buttons" fromYear={2020} toYear={2035} initialFocus locale={ptBR} />
                         </PopoverContent>
                       </Popover>
                       <FormMessage />

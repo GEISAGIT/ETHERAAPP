@@ -24,6 +24,10 @@ function Calendar({
         month: "space-y-4",
         caption: "flex justify-center pt-1 relative items-center",
         caption_label: "text-sm font-medium",
+        caption_dropdowns: "flex justify-center gap-2 items-center text-xs font-semibold",
+        dropdown: "p-1 rounded-md border border-input bg-background text-xs font-medium focus:outline-none cursor-pointer shadow-sm",
+        dropdown_month: "p-1 rounded-md border border-input bg-background text-xs font-medium focus:outline-none cursor-pointer shadow-sm",
+        dropdown_year: "p-1 rounded-md border border-input bg-background text-xs font-medium focus:outline-none cursor-pointer shadow-sm",
         nav: "space-x-1 flex items-center",
         nav_button: cn(
           buttonVariants({ variant: "outline" }),
