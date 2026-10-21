@@ -1,3 +1,5 @@
+'use client';
+
 import { useState } from 'react';
 import { useForm } from 'react-hook-form';
 import { zodResolver } from '@hookform/resolvers/zod';
@@ -40,8 +42,8 @@ import {
   Weight,
   Gauge
 } from 'lucide-react';
-import { useFirestore, addDocumentNonBlocking, updateDocumentNonBlocking } from '@/firebase';
-import { collection, doc, serverTimestamp, Timestamp } from 'firebase/firestore';
+import { useFirestore } from '@/firebase';
+import { collection, doc, serverTimestamp, Timestamp, addDoc, updateDoc } from 'firebase/firestore';
 import { useToast } from '@/hooks/use-toast';
 import type { Appointment, Consultation } from '@/lib/types';
 import { Badge } from '@/components/ui/badge';
@@ -51,8 +53,8 @@ import { ClinicalRecorder } from './clinical-recorder';
 import type { SummarizeConsultationOutput } from '@/ai/flows/summarize-consultation';
 
 const anamnesisSchema = z.object({
-  chiefComplaint: z.string().min(2, 'Queixa principal é obrigatória.'),
-  historyOfPresentIllness: z.string().min(5, 'HMA é obrigatória.'),
+  chiefComplaint: z.string().optional(),
+  historyOfPresentIllness: z.string().optional(),
   pastMedicalHistory: z.string().optional(),
   familyHistory: z.string().optional(),
   socialHistory: z.string().optional(),
@@ -63,12 +65,12 @@ const anamnesisSchema = z.object({
   weight: z.string().optional(),
   height: z.string().optional(),
   physicalExam: z.string().optional(),
-  diagnosis: z.string().min(2, 'Diagnóstico / CID é obrigatório.'),
+  diagnosis: z.string().optional(),
   prescription: z.string().optional(),
   labExamsRequested: z.string().optional(),
   reportsAndCertificates: z.string().optional(),
   referrals: z.string().optional(),
-  evolution: z.string().min(5, 'A evolução clínica é obrigatória para o prontuário.'),
+  evolution: z.string().optional(),
 });
 
 type AnamnesisValues = z.infer<typeof anamnesisSchema>;
@@ -133,20 +135,23 @@ export function AnamnesisForm({ appointment, onComplete, onCancel }: AnamnesisFo
   };
 
   const onSubmit = async (values: AnamnesisValues) => {
-    if (!firestore) return;
+    if (!firestore) {
+      toast({ variant: 'destructive', title: 'Erro de Conexão', description: 'Banco de dados não disponível.' });
+      return;
+    }
     setIsSubmitting(true);
 
     try {
       const consultationData = {
-        patientId: appointment.patientId,
-        patientName: appointment.patientName,
-        appointmentId: appointment.id,
-        professionalId: appointment.professionalId,
-        professionalName: appointment.professionalName,
+        patientId: appointment.patientId || '',
+        patientName: appointment.patientName || 'Paciente',
+        appointmentId: appointment.id || '',
+        professionalId: appointment.professionalId || '',
+        professionalName: appointment.professionalName || '',
         date: Timestamp.now(),
         anamnesis: {
-          chiefComplaint: values.chiefComplaint,
-          historyOfPresentIllness: values.historyOfPresentIllness,
+          chiefComplaint: values.chiefComplaint?.trim() || appointment.notes || 'Atendimento ambulatorial',
+          historyOfPresentIllness: values.historyOfPresentIllness?.trim() || 'Sem queixas adicionais registradas.',
           pastMedicalHistory: values.pastMedicalHistory || '',
           familyHistory: values.familyHistory || '',
           socialHistory: values.socialHistory || '',
@@ -159,34 +164,58 @@ export function AnamnesisForm({ appointment, onComplete, onCancel }: AnamnesisFo
           height: values.height || '',
         },
         physicalExam: values.physicalExam || '',
-        diagnosis: values.diagnosis,
+        diagnosis: values.diagnosis?.trim() || 'Consulta / Avaliação Clínica',
         prescription: values.prescription || '',
         labExamsRequested: values.labExamsRequested || '',
         reportsAndCertificates: values.reportsAndCertificates || '',
         referrals: values.referrals || '',
-        productsUsed: productsUsed,
-        evolution: values.evolution,
+        productsUsed: productsUsed || [],
+        evolution: values.evolution?.trim() || 'Atendimento realizado e finalizado com sucesso.',
         status: 'completed',
         createdAt: serverTimestamp(),
         updatedAt: serverTimestamp(),
       };
 
-      // 1. Salva a consulta/prontuário
-      await addDocumentNonBlocking(collection(firestore, 'consultations'), consultationData);
+      console.log('Salvando atendimento clínico no Firestore...', consultationData);
+      const docRef = await addDoc(collection(firestore, 'consultations'), consultationData);
+      console.log('Consulta registrada com sucesso! ID:', docRef.id);
 
-      // 2. Finaliza o agendamento
-      await updateDocumentNonBlocking(doc(firestore, 'appointments', appointment.id), {
-        status: 'finished',
-        updatedAt: serverTimestamp()
+      // Finaliza o agendamento se for um agendamento real
+      if (appointment.id && !appointment.id.startsWith('walkin-')) {
+        try {
+          await updateDoc(doc(firestore, 'appointments', appointment.id), {
+            status: 'finished',
+            updatedAt: serverTimestamp()
+          });
+        } catch (appErr) {
+          console.warn('Agendamento não atualizado:', appErr);
+        }
+      }
+
+      toast({ 
+        title: 'Atendimento Concluído com Sucesso!', 
+        description: 'Prontuário, prescrições e evolução registrados no histórico.' 
       });
-
-      toast({ title: 'Atendimento Concluído!', description: 'Prontuário, prescrições e evolução registrados com sucesso.' });
       onComplete();
-    } catch (e) {
-      toast({ variant: 'destructive', title: 'Erro ao Salvar', description: 'Ocorreu um problema ao registrar o atendimento.' });
+    } catch (e: any) {
+      console.error('Error saving consultation:', e);
+      toast({ 
+        variant: 'destructive', 
+        title: 'Erro ao Salvar Consulta', 
+        description: e?.message || 'Ocorreu um problema ao registrar o atendimento.' 
+      });
     } finally {
       setIsSubmitting(false);
     }
+  };
+
+  const onInvalid = (errors: any) => {
+    console.warn('Validação do formulário:', errors);
+    toast({
+      variant: 'destructive',
+      title: 'Atenção aos dados',
+      description: 'Por favor, revise os dados antes de finalizar.',
+    });
   };
 
   const handleApplySummary = (summaryData: SummarizeConsultationOutput) => {
@@ -248,7 +277,7 @@ export function AnamnesisForm({ appointment, onComplete, onCancel }: AnamnesisFo
             <Button variant="outline" size="sm" onClick={onCancel} disabled={isSubmitting}>
               <X className="h-4 w-4 mr-1.5" /> Pausar / Sair
             </Button>
-            <Button size="sm" className="bg-emerald-600 hover:bg-emerald-700 text-white font-bold" onClick={form.handleSubmit(onSubmit)} disabled={isSubmitting}>
+            <Button size="sm" className="bg-emerald-600 hover:bg-emerald-700 text-white font-bold" onClick={form.handleSubmit(onSubmit, onInvalid)} disabled={isSubmitting}>
               {isSubmitting ? <Loader2 className="mr-2 h-4 w-4 animate-spin" /> : <Save className="mr-2 h-4 w-4" />}
               Finalizar Atendimento
             </Button>
@@ -266,7 +295,7 @@ export function AnamnesisForm({ appointment, onComplete, onCancel }: AnamnesisFo
 
       {/* Formulário Principal em Tabs Médicas */}
       <Form {...form}>
-        <form onSubmit={form.handleSubmit(onSubmit)} className="space-y-6">
+        <form onSubmit={form.handleSubmit(onSubmit, onInvalid)} className="space-y-6">
           <Tabs value={activeTab} onValueChange={setActiveTab} className="w-full">
             <TabsList className="flex flex-wrap w-full bg-muted/40 p-1.5 h-auto rounded-xl gap-1">
               <TabsTrigger value="clinical" className="gap-2 text-xs font-semibold py-2 flex-1 min-w-[120px]">

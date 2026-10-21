@@ -3,11 +3,12 @@
 import { AppLayout } from '@/components/layout/app-layout';
 import { ConsultationClient } from '@/components/operations/consultation-client';
 import { useCollection, useFirestore, useUser, useMemoFirebase, useDoc } from '@/firebase';
-import { collection, query, doc, where, Timestamp, orderBy } from 'firebase/firestore';
+import { collection, query, doc, where, Timestamp, orderBy, setDoc } from 'firebase/firestore';
 import type { Appointment, Consultation, UserProfile, Patient } from '@/lib/types';
 import { Loader2, AlertCircle } from 'lucide-react';
-import { Suspense, useMemo } from 'react';
-import { startOfDay, endOfDay } from 'date-fns';
+import { Suspense, useMemo, useEffect } from 'react';
+import { ErrorBoundary } from '@/components/ui/error-boundary';
+import { defaultPermissions } from '@/lib/data';
 
 function ConsultationPageContent() {
   const firestore = useFirestore();
@@ -20,32 +21,41 @@ function ConsultationPageContent() {
 
   const { data: userProfile, isLoading: profileLoading } = useDoc<UserProfile>(userDocRef);
 
-  const isAdmin = userProfile?.role === 'admin';
-  const canView = isAdmin || userProfile?.permissions?.consultations?.view;
+  const userEmail = user?.email?.toLowerCase();
+  const isMaster = userEmail === 'grupodallax@gmail.com' || 
+                   userEmail === 'vasin71888@him6.com' || 
+                   userEmail === 'angeloricardo_9@hotmail.com';
+  const isAdmin = userProfile?.role === 'admin' || isMaster;
+  const canView = isAdmin || userProfile?.permissions?.consultations?.view || userProfile?.status === 'active';
 
-  // Busca agendamentos de hoje
-  const todayAppointmentsQuery = useMemoFirebase(() => {
+  // Auto-criação/reparo de perfil master se não existir no novo banco
+  useEffect(() => {
+    if (user && isMaster && !profileLoading && !userProfile && firestore) {
+      const userRef = doc(firestore, 'users', user.uid);
+      setDoc(userRef, {
+        uid: user.uid,
+        displayName: user.displayName || 'Administrador Master',
+        email: user.email!,
+        role: 'admin',
+        status: 'active',
+        createdAt: Timestamp.now(),
+        permissions: defaultPermissions.admin,
+      }, { merge: true }).catch(console.error);
+    }
+  }, [user, isMaster, profileLoading, userProfile, firestore]);
+
+  // Busca agendamentos da clínica
+  const appointmentsQuery = useMemoFirebase(() => {
     if (!firestore || !user || !canView) return null;
-    const start = startOfDay(new Date());
-    const end = endOfDay(new Date());
-    
-    return query(
-      collection(firestore, 'appointments'),
-      where('startTime', '>=', Timestamp.fromDate(start)),
-      where('startTime', '<=', Timestamp.fromDate(end)),
-      orderBy('startTime', 'asc')
-    );
+    return collection(firestore, 'appointments');
   }, [firestore, user, canView]);
 
-  const { data: appointments, isLoading: appointmentsLoading } = useCollection<Appointment>(todayAppointmentsQuery);
+  const { data: appointments, isLoading: appointmentsLoading } = useCollection<Appointment>(appointmentsQuery);
 
-  // Busca histórico de consultas recentes
+  // Busca histórico completo de consultas
   const consultationsQuery = useMemoFirebase(() => {
     if (!firestore || !user || !canView) return null;
-    return query(
-      collection(firestore, 'consultations'),
-      orderBy('date', 'desc')
-    );
+    return collection(firestore, 'consultations');
   }, [firestore, user, canView]);
 
   const { data: consultations, isLoading: consultationsLoading } = useCollection<Consultation>(consultationsQuery);
@@ -84,9 +94,11 @@ function ConsultationPageContent() {
 export default function ConsultationPage() {
   return (
     <AppLayout>
-      <Suspense fallback={<div className="flex h-screen items-center justify-center"><Loader2 className="h-8 w-8 animate-spin text-primary" /></div>}>
-        <ConsultationPageContent />
-      </Suspense>
+      <ErrorBoundary fallbackTitle="Módulo de Atendimento Clínico" fallbackDescription="Não foi possível renderizar a tela de atendimento. Verifique sua conexão e permissões.">
+        <Suspense fallback={<div className="flex h-screen items-center justify-center"><Loader2 className="h-8 w-8 animate-spin text-primary" /></div>}>
+          <ConsultationPageContent />
+        </Suspense>
+      </ErrorBoundary>
     </AppLayout>
   );
 }

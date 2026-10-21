@@ -494,9 +494,20 @@ export type Consultation = {
     familyHistory: string;
     socialHistory: string;
   };
+  vitals?: {
+    bloodPressure?: string;
+    heartRate?: string;
+    temperature?: string;
+    weight?: string;
+    height?: string;
+  };
   physicalExam: string;
   diagnosis: string;
   prescription: string;
+  labExamsRequested?: string;
+  reportsAndCertificates?: string;
+  referrals?: string;
+  productsUsed?: { id: string; name: string; qty: number; unitPrice?: number }[];
   evolution: string;
   status: ConsultationStatus;
   createdAt: Timestamp;

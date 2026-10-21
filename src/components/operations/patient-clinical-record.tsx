@@ -4,7 +4,7 @@ import { useState, useMemo } from 'react';
 import type { Patient, Consultation } from '@/lib/types';
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@/components/ui/card';
 import { Input } from '@/components/ui/input';
-import { Search, UserRound, Calendar, FileText, ChevronRight, AlertCircle, Phone, Fingerprint, Users } from 'lucide-react';
+import { Search, UserRound, Calendar, FileText, ChevronRight, AlertCircle, Phone, Fingerprint, Users, History } from 'lucide-react';
 import { format } from 'date-fns';
 import { ptBR } from 'date-fns/locale';
 import { useCollection, useFirestore, useMemoFirebase } from '@/firebase';
@@ -13,42 +13,66 @@ import { Badge } from '@/components/ui/badge';
 import { ScrollArea } from '@/components/ui/scroll-area';
 import { cn } from '@/lib/utils';
 
+function formatDateSafe(dateVal: any, formatPattern: string = 'dd/MM/yyyy'): string {
+  if (!dateVal) return 'Não informada';
+  try {
+    if (typeof dateVal.toDate === 'function') {
+      return format(dateVal.toDate(), formatPattern, { locale: ptBR });
+    }
+    if (dateVal.seconds) {
+      return format(new Date(dateVal.seconds * 1000), formatPattern, { locale: ptBR });
+    }
+    const d = new Date(dateVal);
+    if (isNaN(d.getTime())) return 'Não informada';
+    return format(d, formatPattern, { locale: ptBR });
+  } catch {
+    return 'Não informada';
+  }
+}
+
 interface PatientClinicalRecordProps {
   patientId: string | null;
   consultations: Consultation[];
+  patients?: Patient[];
 }
 
-export function PatientClinicalRecord({ patientId, consultations }: PatientClinicalRecordProps) {
+export function PatientClinicalRecord({ patientId, consultations, patients: propPatients }: PatientClinicalRecordProps) {
   const [searchTerm, setSearchTerm] = useState('');
   const [localSelectedPatientId, setLocalSelectedPatientId] = useState<string | null>(patientId);
   const firestore = useFirestore();
 
   const patientsQuery = useMemoFirebase(() => {
-    if (!firestore) return null;
+    if (!firestore || (propPatients && propPatients.length > 0)) return null;
     return query(collection(firestore, 'patients'), orderBy('fullName', 'asc'));
-  }, [firestore]);
+  }, [firestore, propPatients]);
 
-  const { data: patients } = useCollection<Patient>(patientsQuery);
+  const { data: queriedPatients } = useCollection<Patient>(patientsQuery);
+  const effectivePatients = (propPatients && propPatients.length > 0) ? propPatients : (queriedPatients || []);
 
   const selectedPatient = useMemo(() => {
-    return patients?.find(p => p.id === (localSelectedPatientId || patientId));
-  }, [patients, localSelectedPatientId, patientId]);
+    return effectivePatients.find(p => p.id === (localSelectedPatientId || patientId));
+  }, [effectivePatients, localSelectedPatientId, patientId]);
 
   const patientHistory = useMemo(() => {
     const id = localSelectedPatientId || patientId;
     if (!id) return [];
     return consultations
       .filter(c => c.patientId === id)
-      .sort((a, b) => b.date.toMillis() - a.date.toMillis());
+      .sort((a, b) => {
+        const timeA = a.date?.toMillis ? a.date.toMillis() : (a.date?.seconds ? a.date.seconds * 1000 : (a.date ? new Date(a.date as any).getTime() : 0));
+        const timeB = b.date?.toMillis ? b.date.toMillis() : (b.date?.seconds ? b.date.seconds * 1000 : (b.date ? new Date(b.date as any).getTime() : 0));
+        return timeB - timeA;
+      });
   }, [consultations, localSelectedPatientId, patientId]);
 
   const filteredPatients = useMemo(() => {
-    if (!searchTerm) return patients || [];
-    return patients?.filter(p => 
-      p.fullName.toLowerCase().includes(searchTerm.toLowerCase()) || 
-      p.cpf.includes(searchTerm)
-    ) || [];
-  }, [patients, searchTerm]);
+    if (!searchTerm.trim()) return effectivePatients;
+    const term = searchTerm.toLowerCase();
+    return effectivePatients.filter(p => 
+      (p.fullName || '').toLowerCase().includes(term) || 
+      (p.cpf || '').includes(term)
+    );
+  }, [effectivePatients, searchTerm]);
 
   return (
     <div className="grid grid-cols-1 lg:grid-cols-3 gap-8">
@@ -110,10 +134,10 @@ export function PatientClinicalRecord({ patientId, consultations }: PatientClini
                     <Fingerprint className="h-3.5 w-3.5" /> {selectedPatient.cpf}
                   </div>
                   <div className="flex items-center gap-1.5 text-muted-foreground">
-                    <Calendar className="h-3.5 w-3.5" /> {format(selectedPatient.birthDate.toDate(), 'dd/MM/yyyy')}
+                    <Calendar className="h-3.5 w-3.5" /> {formatDateSafe(selectedPatient.birthDate, 'dd/MM/yyyy')}
                   </div>
                   <div className="flex items-center gap-1.5 text-muted-foreground">
-                    <Phone className="h-3.5 w-3.5" /> {selectedPatient.phone}
+                    <Phone className="h-3.5 w-3.5" /> {selectedPatient.phone || 'Não informado'}
                   </div>
                 </div>
               </div>
@@ -148,8 +172,8 @@ export function PatientClinicalRecord({ patientId, consultations }: PatientClini
                       <Card className="ml-12 flex-1 hover:shadow-md transition-all border-primary/10 overflow-hidden">
                         <CardHeader className="py-3 px-4 bg-muted/30 flex flex-row items-center justify-between border-b">
                           <div>
-                            <CardTitle className="text-sm font-bold">{format(cons.date.toDate(), "dd 'de' MMMM 'de' yyyy 'às' HH:mm", { locale: ptBR })}</CardTitle>
-                            <CardDescription className="text-xs">Atendimento com Dr(a). {cons.professionalName}</CardDescription>
+                            <CardTitle className="text-sm font-bold">{formatDateSafe(cons.date, "dd 'de' MMMM 'de' yyyy 'às' HH:mm")}</CardTitle>
+                            <CardDescription className="text-xs">Atendimento com Dr(a). {cons.professionalName || 'Médico Responsável'}</CardDescription>
                           </div>
                           {cons.diagnosis && (
                             <Badge variant="outline" className="text-xs font-semibold bg-primary/5 text-primary border-primary/20">

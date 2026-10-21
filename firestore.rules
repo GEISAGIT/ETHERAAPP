@@ -63,9 +63,28 @@ service cloud.firestore {
     }
 
     match /consultations/{consultationId} {
-      allow read: if isSignedIn() && (isMaster() || hasPermission('consultations', 'view'));
-      allow create: if isSignedIn() && (isMaster() || hasPermission('consultations', 'create'));
-      allow update: if isSignedIn() && (isMaster() || hasPermission('consultations', 'edit'));
+      allow read: if isSignedIn() && (
+        isMaster() || 
+        hasPermission('consultations', 'view') || 
+        hasPermission('calendar', 'view') || 
+        hasPermission('patients', 'view') ||
+        (exists(/databases/$(database)/documents/users/$(request.auth.uid)) && get(/databases/$(database)/documents/users/$(request.auth.uid)).data.status == 'active')
+      );
+      allow create: if isSignedIn() && (
+        isMaster() || 
+        hasPermission('consultations', 'create') || 
+        hasPermission('calendar', 'create') || 
+        hasPermission('calendar', 'edit') || 
+        hasPermission('patients', 'create') ||
+        (exists(/databases/$(database)/documents/users/$(request.auth.uid)) && get(/databases/$(database)/documents/users/$(request.auth.uid)).data.status == 'active')
+      );
+      allow update: if isSignedIn() && (
+        isMaster() || 
+        hasPermission('consultations', 'edit') || 
+        hasPermission('calendar', 'edit') || 
+        hasPermission('patients', 'edit') ||
+        (exists(/databases/$(database)/documents/users/$(request.auth.uid)) && get(/databases/$(database)/documents/users/$(request.auth.uid)).data.status == 'active')
+      );
       allow delete: if isSignedIn() && (isMaster() || hasPermission('consultations', 'delete'));
     }
 

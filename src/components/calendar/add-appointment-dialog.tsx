@@ -168,6 +168,43 @@ export function AddAppointmentDialog({
   const selectedDate = useWatch({ control: form.control, name: 'date' });
   const selectedProfessionalId = useWatch({ control: form.control, name: 'professionalId' });
 
+  const [dateInput, setDateInput] = useState('');
+
+  useEffect(() => {
+    if (selectedDate) {
+      try {
+        setDateInput(format(selectedDate, 'dd/MM/yyyy'));
+      } catch {
+        setDateInput('');
+      }
+    } else {
+      setDateInput('');
+    }
+  }, [selectedDate]);
+
+  const handleDateInputChange = (e: React.ChangeEvent<HTMLInputElement>) => {
+    let val = e.target.value.replace(/\D/g, '');
+    if (val.length > 8) val = val.slice(0, 8);
+
+    let formatted = val;
+    if (val.length > 4) {
+      formatted = `${val.slice(0, 2)}/${val.slice(2, 4)}/${val.slice(4)}`;
+    } else if (val.length > 2) {
+      formatted = `${val.slice(0, 2)}/${val.slice(2)}`;
+    }
+    setDateInput(formatted);
+
+    if (val.length === 8) {
+      const day = parseInt(val.slice(0, 2), 10);
+      const month = parseInt(val.slice(2, 4), 10) - 1;
+      const year = parseInt(val.slice(4, 8), 10);
+      const parsedDate = new Date(year, month, day);
+      if (!isNaN(parsedDate.getTime()) && parsedDate.getDate() === day && parsedDate.getMonth() === month && year >= 2020 && year <= 2040) {
+        form.setValue('date', parsedDate, { shouldValidate: true });
+      }
+    }
+  };
+
   useEffect(() => {
     if (open) {
       form.reset({
@@ -571,28 +608,40 @@ export function AddAppointmentDialog({
                       render={({ field }) => (
                         <FormItem className="flex flex-col">
                           <FormLabel>Data</FormLabel>
-                          <Popover modal>
-                            <PopoverTrigger asChild>
-                              <FormControl>
-                                <Button variant="outline" className={cn("pl-3 text-left font-normal w-full", !field.value && "text-muted-foreground")}>
-                                  {field.value ? format(field.value, "dd/MM/yy") : <span>Selecione</span>}
-                                  <CalendarIcon className="ml-auto h-4 w-4 opacity-50" />
-                                </Button>
-                              </FormControl>
-                            </PopoverTrigger>
-                            <PopoverContent className="w-auto p-0" align="start">
-                              <Calendar 
-                                mode="single" 
-                                selected={field.value} 
-                                onSelect={field.onChange} 
-                                captionLayout="dropdown-buttons"
-                                fromYear={2020}
-                                toYear={2035}
-                                initialFocus 
-                                locale={ptBR} 
+                          <div className="flex gap-1.5">
+                            <FormControl>
+                              <Input 
+                                placeholder="DD/MM/AAAA"
+                                value={dateInput}
+                                onChange={handleDateInputChange}
+                                className="flex-1 text-xs px-2 h-9"
                               />
-                            </PopoverContent>
-                          </Popover>
+                            </FormControl>
+                            <Popover modal>
+                              <PopoverTrigger asChild>
+                                <Button variant="outline" size="icon" className="shrink-0 h-9 w-9" title="Selecionar no calendário">
+                                  <CalendarIcon className="h-4 w-4 opacity-70" />
+                                </Button>
+                              </PopoverTrigger>
+                              <PopoverContent className="w-auto p-0" align="start">
+                                <Calendar 
+                                  mode="single" 
+                                  selected={field.value} 
+                                  onSelect={(d) => {
+                                    if (d) {
+                                      field.onChange(d);
+                                      setDateInput(format(d, 'dd/MM/yyyy'));
+                                    }
+                                  }} 
+                                  captionLayout="dropdown-buttons"
+                                  fromYear={2020}
+                                  toYear={2035}
+                                  initialFocus 
+                                  locale={ptBR} 
+                                />
+                              </PopoverContent>
+                            </Popover>
+                          </div>
                           <FormMessage />
                         </FormItem>
                       )}

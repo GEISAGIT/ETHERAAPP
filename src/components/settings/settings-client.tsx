@@ -1,6 +1,6 @@
 'use client';
 import { Card, CardDescription, CardHeader, CardTitle } from '@/components/ui/card';
-import { ArrowRight, Wallet, ReceiptText, FileText } from 'lucide-react';
+import { ArrowRight, Wallet, ReceiptText, FileText, Sparkles } from 'lucide-react';
 import Link from 'next/link';
 
 const settingOptions = [
@@ -21,6 +21,12 @@ const settingOptions = [
     description: 'Gerencie seus contratos e cobranças recorrentes.',
     href: '/settings/contracts',
     icon: FileText,
+  },
+  {
+    title: 'Dados de Demonstração (Demo)',
+    description: 'Popule este ambiente com pacientes, agenda, prontuários, estoque e financeiro com 1 clique.',
+    href: '/settings/demo',
+    icon: Sparkles,
   },
 ];
 
