@@ -106,9 +106,9 @@ service cloud.firestore {
     }
 
     match /attendanceRecords/{recordId} {
-      allow read: if isSignedIn() && (isMaster() || hasPermission('timeTracking', 'view') || (resource != null && request.auth.uid == resource.data.employeeId));
+      allow read: if isSignedIn() && (isMaster() || hasPermission('timeTracking', 'view') || request.auth.uid == resource.data.employeeId);
       allow create: if isSignedIn() && (isMaster() || hasPermission('timeTracking', 'create') || request.auth.uid == request.resource.data.employeeId);
-      allow update: if isSignedIn() && (isMaster() || hasPermission('timeTracking', 'edit') || (resource != null && request.auth.uid == resource.data.employeeId));
+      allow update: if isSignedIn() && (isMaster() || hasPermission('timeTracking', 'edit') || request.auth.uid == resource.data.employeeId);
       allow delete: if isSignedIn() && (isMaster() || hasPermission('timeTracking', 'delete'));
     }
 

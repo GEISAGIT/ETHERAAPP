@@ -23,6 +23,18 @@ import { useToast } from '@/hooks/use-toast';
 import { Badge } from '@/components/ui/badge';
 import { Switch } from '@/components/ui/switch';
 import Link from 'next/link';
+
+function parseAttendanceDate(val: any): Date {
+  if (!val) return new Date();
+  if (val instanceof Date) return val;
+  if (typeof val.toDate === 'function') return val.toDate();
+  if (typeof val.toMillis === 'function') return new Date(val.toMillis());
+  if (typeof val === 'object' && typeof val.seconds === 'number') {
+    return new Date(val.seconds * 1000 + (val.nanoseconds ? Math.floor(val.nanoseconds / 1000000) : 0));
+  }
+  const parsed = new Date(val);
+  return isNaN(parsed.getTime()) ? new Date() : parsed;
+}
 import { useSearchParams } from 'next/navigation';
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow, TableFooter } from '@/components/ui/table';
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from '@/components/ui/dialog';
@@ -321,13 +333,20 @@ function HRTimesheetContent() {
       hoursToAcknowledge = parseFloat(adjHours);
     }
 
-    const baseAdj = {
+    const baseAdj: Record<string, any> = {
       type: adjType,
-      description: adjNotes,
-      hoursToAcknowledge,
-      attachmentUrl,
-      attachmentName,
+      description: adjNotes || '',
     };
+
+    if (hoursToAcknowledge !== undefined && !isNaN(hoursToAcknowledge)) {
+      baseAdj.hoursToAcknowledge = hoursToAcknowledge;
+    }
+    if (attachmentUrl) {
+      baseAdj.attachmentUrl = attachmentUrl;
+    }
+    if (attachmentName) {
+      baseAdj.attachmentName = attachmentName;
+    }
 
     let newAdjustments: TimeAdjustment[] = [];
 
@@ -337,16 +356,25 @@ function HRTimesheetContent() {
         ...baseAdj,
         id: crypto.randomUUID(),
         date: Timestamp.fromDate(day),
-      }));
+      } as TimeAdjustment));
     } else {
       newAdjustments = [{
         ...baseAdj,
         id: crypto.randomUUID(),
         date: Timestamp.fromDate(adjDate),
-      }];
+      } as TimeAdjustment];
     }
 
-    const updatedAdj = [...(formData.adjustments || []), ...newAdjustments];
+    // Limpar quaisquer campos com valor undefined em ajustes anteriores
+    const cleanedExisting = (formData.adjustments || []).map(a => {
+      const item: any = { ...a };
+      Object.keys(item).forEach(k => {
+        if (item[k] === undefined) delete item[k];
+      });
+      return item as TimeAdjustment;
+    });
+
+    const updatedAdj = [...cleanedExisting, ...newAdjustments];
     handleUpdateField('adjustments', updatedAdj);
 
     const employeeRef = doc(firestore, 'employees', selectedEmployeeId);
@@ -473,7 +501,7 @@ function HRTimesheetContent() {
     if (!firestore || !editingPunch || !user) return;
 
     const [h, m] = editPunchTime.split(':');
-    const newDate = editingPunch.timestamp.toDate();
+    const newDate = parseAttendanceDate(editingPunch.timestamp);
     newDate.setHours(parseInt(h), parseInt(m), 0, 0);
 
     updateDocumentNonBlocking(doc(firestore, 'attendanceRecords', editingPunch.id), {

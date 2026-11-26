@@ -34,6 +34,22 @@ const ATTENDANCE_LABELS: Record<AttendanceType, string> = {
   break_end: 'Retorno Almoço'
 };
 
+export function parseAttendanceDate(val: any): Date {
+  if (!val) return new Date();
+  if (val instanceof Date) return val;
+  if (typeof val.toDate === 'function') return val.toDate();
+  if (typeof val.toMillis === 'function') return new Date(val.toMillis());
+  if (typeof val === 'object' && typeof val.seconds === 'number') {
+    return new Date(val.seconds * 1000 + (val.nanoseconds ? Math.floor(val.nanoseconds / 1000000) : 0));
+  }
+  const parsed = new Date(val);
+  return isNaN(parsed.getTime()) ? new Date() : parsed;
+}
+
+export function getAttendanceMs(val: any): number {
+  return parseAttendanceDate(val).getTime();
+}
+
 function TimeTrackingContent() {
   const { user, isUserLoading } = useUser();
   const firestore = useFirestore();
@@ -42,6 +58,7 @@ function TimeTrackingContent() {
   const videoRef = useRef<HTMLVideoElement>(null);
   const [isRecording, setIsRecording] = useState(false);
   const [currentTime, setCurrentTime] = useState(new Date());
+  const [selectedPunchType, setSelectedPunchType] = useState<AttendanceType | null>(null);
   
   // Estado para exclusão
   const [recordToDelete, setRecordToDelete] = useState<string | null>(null);
@@ -55,20 +72,24 @@ function TimeTrackingContent() {
 
   const { data: userProfile, isLoading: profileLoading } = useDoc<UserProfile>(userDocRef);
   
-  const isAdmin = userProfile?.role === 'admin';
-  const canView = isAdmin || userProfile?.permissions?.timeTracking?.view;
-  const canCreate = isAdmin || userProfile?.permissions?.timeTracking?.create;
+  const userEmail = user?.email?.toLowerCase() || '';
+  const isMaster = userEmail === 'grupodallax@gmail.com' || 
+                   userEmail === 'vasin71888@him6.com' || 
+                   userEmail === 'angeloricardo_9@hotmail.com';
+  const isAdmin = userProfile?.role === 'admin' || isMaster;
+  const canView = true; // Todo usuário autenticado visualiza suas próprias marcações
+  const canCreate = true; // Todo usuário autenticado registra suas marcações
   const canDelete = isAdmin || userProfile?.permissions?.timeTracking?.delete;
 
   // Consulta todos os registros do funcionário
   const recordsQuery = useMemoFirebase(() => {
-    if (!firestore || !user || !canView) return null;
+    if (!firestore || !user) return null;
     return query(
       collection(firestore, 'attendanceRecords'),
       where('employeeId', '==', user.uid),
       limit(500)
     );
-  }, [firestore, user, canView]);
+  }, [firestore, user]);
 
   const { data: allRecords, isLoading: recordsLoading } = useCollection<AttendanceRecord>(recordsQuery);
 
@@ -78,14 +99,11 @@ function TimeTrackingContent() {
     const today = new Date();
     return allRecords
       .filter(r => {
-        const date = r.timestamp instanceof Timestamp ? r.timestamp.toDate() : new Date(r.timestamp);
+        if (!r?.timestamp) return false;
+        const date = parseAttendanceDate(r.timestamp);
         return isSameDay(date, today);
       })
-      .sort((a, b) => {
-        const tA = a.timestamp instanceof Timestamp ? a.timestamp.toMillis() : new Date(r.timestamp).getTime();
-        const tB = b.timestamp instanceof Timestamp ? b.timestamp.toMillis() : new Date(r.timestamp).getTime();
-        return tA - tB;
-      });
+      .sort((a, b) => getAttendanceMs(a.timestamp) - getAttendanceMs(b.timestamp));
   }, [allRecords]);
 
   useEffect(() => {
@@ -102,34 +120,35 @@ function TimeTrackingContent() {
         console.warn("Câmera indisponível");
       }
     };
-    if (canView) startCamera();
+    startCamera();
     return () => {
       if (videoRef.current?.srcObject) {
         (videoRef.current.srcObject as MediaStream).getTracks().forEach(t => t.stop());
       }
     };
-  }, [canView]);
+  }, []);
 
-  // Determina o próximo tipo de ponto baseado na sequência do dia
-  const nextPointType = useMemo((): { type: AttendanceType; label: string } => {
+  // Determina o próximo tipo de ponto sugerido baseado na sequência do dia
+  const suggestedPointType = useMemo((): { type: AttendanceType; label: string } => {
     const count = todayRecords.length;
     switch (count) {
       case 0: return { type: 'clock_in', label: 'Registrar Entrada' };
       case 1: return { type: 'break_start', label: 'Iniciar Almoço' };
       case 2: return { type: 'break_end', label: 'Retornar do Almoço' };
       case 3: return { type: 'clock_out', label: 'Registrar Saída' };
-      default: return { type: 'clock_in', label: 'Registrar Extra' };
+      default:
+        return count % 2 === 0
+          ? { type: 'clock_in', label: 'Registrar Entrada (Extra)' }
+          : { type: 'clock_out', label: 'Registrar Saída (Extra)' };
     }
   }, [todayRecords]);
+
+  const activePunchType = selectedPunchType || suggestedPointType.type;
+  const activePunchLabel = selectedPunchType ? `Registrar ${ATTENDANCE_LABELS[selectedPunchType]}` : suggestedPointType.label;
 
   const handleRegisterPoint = () => {
     if (!user || !firestore) {
       toast({ variant: 'destructive', title: 'Erro', description: 'Usuário não autenticado.' });
-      return;
-    }
-
-    if (!canCreate) {
-      toast({ variant: 'destructive', title: 'Acesso Negado', description: 'Você não tem permissão para registrar pontos.' });
       return;
     }
     
@@ -139,16 +158,18 @@ function TimeTrackingContent() {
       employeeId: user.uid,
       employeeName: user.displayName || 'Usuário',
       timestamp: Timestamp.now(),
-      type: nextPointType.type,
+      type: activePunchType,
     };
 
     addDocumentNonBlocking(collection(firestore, 'attendanceRecords'), recordData);
     
     toast({ 
       title: 'Ponto Registrado!', 
-      description: `${ATTENDANCE_LABELS[nextPointType.type]} às ${format(new Date(), 'HH:mm')}.` 
+      description: `${ATTENDANCE_LABELS[activePunchType]} às ${format(new Date(), 'HH:mm')}.` 
     });
 
+    // Reseta a seleção manual para que volte ao fluxo automático
+    setSelectedPunchType(null);
     setTimeout(() => setIsRecording(false), 600);
   };
 
@@ -175,7 +196,7 @@ function TimeTrackingContent() {
     const groups: Record<string, AttendanceRecord[]> = {};
     
     allRecords.forEach(record => {
-      const dateObj = record.timestamp instanceof Timestamp ? record.timestamp.toDate() : new Date(record.timestamp);
+      const dateObj = parseAttendanceDate(record.timestamp);
       const dateKey = format(dateObj, 'yyyy-MM-dd');
       
       if (!groups[dateKey]) groups[dateKey] = [];
@@ -184,11 +205,7 @@ function TimeTrackingContent() {
 
     return Object.entries(groups).map(([date, records]) => ({
       date: new Date(date + 'T12:00:00'),
-      records: records.sort((a, b) => {
-        const tA = a.timestamp instanceof Timestamp ? a.timestamp.toMillis() : new Date(a.timestamp).getTime();
-        const tB = b.timestamp instanceof Timestamp ? b.timestamp.toMillis() : new Date(b.timestamp).getTime();
-        return tA - tB;
-      })
+      records: records.sort((a, b) => getAttendanceMs(a.timestamp) - getAttendanceMs(b.timestamp))
     })).sort((a, b) => b.date.getTime() - a.date.getTime());
   }, [allRecords]);
 
@@ -198,7 +215,7 @@ function TimeTrackingContent() {
     groupedHistory.forEach(day => {
       day.records.forEach(r => {
         if (r.notes || r.manual) {
-          const time = format(r.timestamp instanceof Timestamp ? r.timestamp.toDate() : new Date(r.timestamp), 'HH:mm');
+          const time = format(parseAttendanceDate(r.timestamp), 'HH:mm');
           list.push({ 
             date: day.date, 
             type: r.type, 
@@ -219,14 +236,14 @@ function TimeTrackingContent() {
 
     if (!clockIn || !clockOut) return "--:--";
 
-    const dIn = clockIn instanceof Timestamp ? clockIn.toDate() : new Date(clockIn);
-    const dOut = clockOut instanceof Timestamp ? clockOut.toDate() : new Date(clockOut);
+    const dIn = parseAttendanceDate(clockIn);
+    const dOut = parseAttendanceDate(clockOut);
 
     let totalMinutes = differenceInMinutes(dOut, dIn);
     
     if (breakStart && breakEnd) {
-      const dBs = breakStart instanceof Timestamp ? breakStart.toDate() : new Date(breakStart);
-      const dBe = breakEnd instanceof Timestamp ? breakEnd.toDate() : new Date(breakEnd);
+      const dBs = parseAttendanceDate(breakStart);
+      const dBe = parseAttendanceDate(breakEnd);
       const breakMinutes = differenceInMinutes(dBe, dBs);
       totalMinutes -= breakMinutes;
     }
@@ -239,7 +256,7 @@ function TimeTrackingContent() {
 
   const formatRecordTime = (record?: AttendanceRecord) => {
     if (!record) return '--:--';
-    const date = record.timestamp instanceof Timestamp ? record.timestamp.toDate() : new Date(record.timestamp);
+    const date = parseAttendanceDate(record.timestamp);
     const time = format(date, 'HH:mm');
     const isJustified = record.manual || record.notes;
     return (
@@ -339,15 +356,64 @@ function TimeTrackingContent() {
                   </div>
                 )}
               </CardContent>
-              <CardFooter className="p-8 bg-muted/30 flex justify-center">
+              <CardFooter className="p-6 bg-muted/30 flex flex-col items-center gap-4">
+                {/* Seleção do tipo de batida */}
+                <div className="flex flex-wrap items-center justify-center gap-2">
+                  <Button
+                    type="button"
+                    size="sm"
+                    variant={selectedPunchType === null ? "default" : "outline"}
+                    className="h-8 text-xs font-medium"
+                    onClick={() => setSelectedPunchType(null)}
+                  >
+                    Auto ({suggestedPointType.label.replace('Registrar ', '')})
+                  </Button>
+                  <Button
+                    type="button"
+                    size="sm"
+                    variant={selectedPunchType === 'clock_in' ? "default" : "outline"}
+                    className="h-8 text-xs font-medium"
+                    onClick={() => setSelectedPunchType('clock_in')}
+                  >
+                    Entrada
+                  </Button>
+                  <Button
+                    type="button"
+                    size="sm"
+                    variant={selectedPunchType === 'break_start' ? "default" : "outline"}
+                    className="h-8 text-xs font-medium"
+                    onClick={() => setSelectedPunchType('break_start')}
+                  >
+                    Saída Almoço
+                  </Button>
+                  <Button
+                    type="button"
+                    size="sm"
+                    variant={selectedPunchType === 'break_end' ? "default" : "outline"}
+                    className="h-8 text-xs font-medium"
+                    onClick={() => setSelectedPunchType('break_end')}
+                  >
+                    Retorno Almoço
+                  </Button>
+                  <Button
+                    type="button"
+                    size="sm"
+                    variant={selectedPunchType === 'clock_out' ? "default" : "outline"}
+                    className="h-8 text-xs font-medium"
+                    onClick={() => setSelectedPunchType('clock_out')}
+                  >
+                    Saída
+                  </Button>
+                </div>
+
                 <Button 
                   size="lg" 
-                  className="h-20 px-12 text-xl font-headline gap-4 shadow-xl shadow-primary/20"
+                  className="h-16 px-10 text-lg font-headline gap-3 shadow-xl shadow-primary/20 w-full sm:w-auto"
                   onClick={handleRegisterPoint}
-                  disabled={isRecording || !canCreate}
+                  disabled={isRecording}
                 >
-                  {isRecording ? <Loader2 className="h-6 w-6 animate-spin" /> : <Fingerprint className="h-8 w-8" />}
-                  {!canCreate ? 'Acesso Bloqueado' : nextPointType.label}
+                  {isRecording ? <Loader2 className="h-6 w-6 animate-spin" /> : <Fingerprint className="h-7 w-7" />}
+                  {activePunchLabel}
                 </Button>
               </CardFooter>
             </Card>
