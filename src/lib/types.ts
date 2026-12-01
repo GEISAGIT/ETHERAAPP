@@ -190,6 +190,7 @@ export interface TimeAdjustment {
   type: AdjustmentType;
   description: string;
   hoursToAcknowledge?: number;
+  minutesToAcknowledge?: number;
   attachmentUrl?: string;
   attachmentName?: string;
 }

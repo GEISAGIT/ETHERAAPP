@@ -35,6 +35,56 @@ function parseAttendanceDate(val: any): Date {
   const parsed = new Date(val);
   return isNaN(parsed.getTime()) ? new Date() : parsed;
 }
+
+function parseHoursInputToMinutes(str: string): number {
+  if (!str) return 0;
+  const trimmed = str.trim().replace(',', '.');
+  const isNegative = trimmed.startsWith('-');
+  const unsigned = trimmed.replace(/^[+-]/, '');
+  if (!unsigned) return 0;
+  if (unsigned.includes(':')) {
+    const parts = unsigned.split(':');
+    const h = parseInt(parts[0], 10);
+    const m = parseInt(parts[1] || '0', 10);
+    if (isNaN(h) || isNaN(m)) return 0;
+    const total = Math.abs(h) * 60 + Math.abs(m);
+    return isNegative ? -total : total;
+  }
+  const num = parseFloat(unsigned);
+  if (isNaN(num)) return 0;
+  const total = Math.round(Math.abs(num) * 60);
+  return isNegative ? -total : total;
+}
+
+function getAdjustmentMinutes(adj?: TimeAdjustment | null): number {
+  if (!adj) return 0;
+  if (typeof adj.minutesToAcknowledge === 'number' && !isNaN(adj.minutesToAcknowledge)) {
+    return Math.round(adj.minutesToAcknowledge);
+  }
+  if (adj.hoursToAcknowledge !== undefined && adj.hoursToAcknowledge !== null) {
+    const num = Number(adj.hoursToAcknowledge);
+    if (!isNaN(num)) {
+      return Math.round(num * 60);
+    }
+  }
+  return 0;
+}
+
+function formatMinutes(min: number): string {
+  const rounded = Math.round(min || 0);
+  if (rounded === 0) return '00:00';
+  const sign = rounded < 0 ? '-' : '';
+  const absMin = Math.abs(rounded);
+  const h = Math.floor(absMin / 60);
+  const m = absMin % 60;
+  return `${sign}${h.toString().padStart(2, '0')}:${m.toString().padStart(2, '0')}`;
+}
+
+function formatSignedMinutes(min: number): string {
+  const rounded = Math.round(min || 0);
+  if (rounded === 0) return '00:00';
+  return rounded > 0 ? `+${formatMinutes(rounded)}` : formatMinutes(rounded);
+}
 import { useSearchParams } from 'next/navigation';
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow, TableFooter } from '@/components/ui/table';
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from '@/components/ui/dialog';
@@ -113,6 +163,7 @@ function HRTimesheetContent() {
   const [isAdjDialogOpen, setIsAdjDialogOpen] = useState(false);
   const [adjDate, setAdjDate] = useState<Date>(new Date());
   const [adjType, setAdjType] = useState<AdjustmentType>('medical_certificate');
+  const [adjDirection, setAdjDirection] = useState<'credit' | 'debit'>('credit');
   const [isRangeAdj, setIsRangeAdj] = useState(false);
   const [adjEndDate, setAdjEndDate] = useState<Date>(new Date());
   const [adjNotes, setAdjNotes] = useState('');
@@ -326,11 +377,25 @@ function HRTimesheetContent() {
       }
     }
 
-    let hoursToAcknowledge: number | undefined = undefined;
-    if (adjType === 'bank_payout' && adjHours) {
-      hoursToAcknowledge = -Math.abs(parseFloat(adjHours));
-    } else if (adjType === 'compensation' && adjHours) {
-      hoursToAcknowledge = parseFloat(adjHours);
+    let minutesToAcknowledge: number | undefined = undefined;
+    if (adjType === 'bank_payout') {
+      const parsedMins = Math.abs(parseHoursInputToMinutes(adjHours));
+      if (parsedMins <= 0) {
+        toast({ variant: 'destructive', title: 'Informe uma quantidade válida de horas (ex: 01:00 ou 1.5)' });
+        setIsSaving(false);
+        return;
+      }
+      minutesToAcknowledge = -parsedMins;
+    } else if (adjType === 'compensation') {
+      const parsedMins = parseHoursInputToMinutes(adjHours);
+      const absMins = Math.abs(parsedMins);
+      if (absMins <= 0) {
+        toast({ variant: 'destructive', title: 'Informe uma quantidade válida de horas (ex: 01:00 ou 1.5)' });
+        setIsSaving(false);
+        return;
+      }
+      const isNegative = adjHours.trim().startsWith('-') || adjDirection === 'debit';
+      minutesToAcknowledge = isNegative ? -absMins : absMins;
     }
 
     const baseAdj: Record<string, any> = {
@@ -338,8 +403,9 @@ function HRTimesheetContent() {
       description: adjNotes || '',
     };
 
-    if (hoursToAcknowledge !== undefined && !isNaN(hoursToAcknowledge)) {
-      baseAdj.hoursToAcknowledge = hoursToAcknowledge;
+    if (minutesToAcknowledge !== undefined && !isNaN(minutesToAcknowledge)) {
+      baseAdj.minutesToAcknowledge = minutesToAcknowledge;
+      baseAdj.hoursToAcknowledge = minutesToAcknowledge / 60;
     }
     if (attachmentUrl) {
       baseAdj.attachmentUrl = attachmentUrl;
@@ -382,11 +448,35 @@ function HRTimesheetContent() {
 
     setIsAdjDialogOpen(false);
     setIsRangeAdj(false);
+    setAdjDirection('credit');
     setAdjNotes('');
     setAdjHours('');
     setAdjFile(null);
     setIsSaving(false);
-    toast({ title: isRangeAdj ? `${newAdjustments.length} ocorrências lançadas` : 'Ocorrência lançada' });
+    toast({
+      title: isRangeAdj ? `${newAdjustments.length} ocorrências lançadas` : 'Ocorrência lançada',
+      description: minutesToAcknowledge !== undefined ? `Ajuste aplicado no banco: ${formatSignedMinutes(minutesToAcknowledge)}` : undefined,
+    });
+  };
+
+  const handleDeleteAdjustment = (adjId: string) => {
+    if (!firestore || !selectedEmployeeId) return;
+    if (!confirm('Deseja realmente remover esta ocorrência/ajuste do banco de horas?')) return;
+
+    const updatedAdj = (formData.adjustments || [])
+      .filter(a => a.id !== adjId)
+      .map(a => {
+        const item: any = { ...a };
+        Object.keys(item).forEach(k => {
+          if (item[k] === undefined) delete item[k];
+        });
+        return item as TimeAdjustment;
+      });
+
+    handleUpdateField('adjustments', updatedAdj);
+    const employeeRef = doc(firestore, 'employees', selectedEmployeeId);
+    updateDocumentNonBlocking(employeeRef, { adjustments: updatedAdj });
+    toast({ title: 'Ocorrência removida', description: 'O saldo do banco de horas foi recalculado.' });
   };
 
   const handleResetBank = async () => {
@@ -423,22 +513,9 @@ function HRTimesheetContent() {
     toast({ title: 'Banco de Horas Zerado' });
   };
 
-  const parseHoursInputToMinutes = (str: string): number => {
-    if (!str) return 0;
-    const trimmed = str.trim();
-    if (trimmed.includes(':')) {
-      const parts = trimmed.split(':');
-      const h = parseInt(parts[0], 10) || 0;
-      const m = parseInt(parts[1], 10) || 0;
-      return h * 60 + m;
-    }
-    const num = parseFloat(trimmed.replace(',', '.'));
-    return isNaN(num) ? 0 : Math.round(num * 60);
-  };
-
   const handlePayoutBank = async () => {
     if (!firestore || !selectedEmployeeId || !monthlySummary) return;
-    const minutesToPay = parseHoursInputToMinutes(payoutHours);
+    const minutesToPay = Math.abs(parseHoursInputToMinutes(payoutHours));
     if (minutesToPay <= 0) {
       toast({ title: 'Informe uma quantidade válida de horas (ex: 04:54 ou 4.9)', variant: 'destructive' });
       return;
@@ -453,6 +530,7 @@ function HRTimesheetContent() {
       date: Timestamp.fromDate(payoutDate),
       type: 'bank_payout',
       description: `PAGAMENTO DE HORA EXTRA: ${payoutNotes} (-${formattedHoursText})`,
+      minutesToAcknowledge: -Math.abs(minutesToPay),
       hoursToAcknowledge: -Math.abs(hoursDecimal),
     };
 
@@ -526,10 +604,10 @@ function HRTimesheetContent() {
     }
   };
 
-  const calculateHours = (records: AttendanceRecord[], dayDate: Date, adjustment?: TimeAdjustment) => {
+  const calculateHours = (records: AttendanceRecord[], dayDate: Date, dayAdjustments: TimeAdjustment[] = []) => {
     const validRecords = records
       .filter(r => r.timestamp)
-      .map(r => r.timestamp instanceof Timestamp ? r.timestamp.toDate() : new Date(r.timestamp))
+      .map(r => parseAttendanceDate(r.timestamp))
       .sort((a, b) => a.getTime() - b.getTime());
 
     const dayOfWeek = getDay(dayDate);
@@ -542,6 +620,7 @@ function HRTimesheetContent() {
     const dayDateStart = new Date(dayDate);
     dayDateStart.setHours(0, 0, 0, 0);
     const isFutureDay = dayDateStart > today;
+    const isToday = dayDateStart.getTime() === today.getTime();
 
     let expectedMinutes = 0;
     if (isWorkDay) {
@@ -560,11 +639,25 @@ function HRTimesheetContent() {
       }
     }
 
-    if (adjustment && isWorkDay) {
-      // Se houver qualquer ajuste que não seja 'falta injustificada' nem 'pagamento de hora extra', consideramos a jornada cumprida para fins de saldo
-      if (adjustment.type !== 'absence' && adjustment.type !== 'bank_payout') {
-        workedMinutes = Math.max(workedMinutes, expectedMinutes);
-      }
+    // Verifica se houve zeramento de banco neste dia (respeitando ordem de lançamento no array)
+    let lastResetIdx = -1;
+    dayAdjustments.forEach((adj, idx) => {
+      if (adj.type === 'bank_reset') lastResetIdx = idx;
+    });
+
+    const hasReset = lastResetIdx !== -1;
+    // Se houve zeramento no dia, apenas ajustes lançados APÓS o último zeramento entram no saldo
+    const effectiveAdjustments = hasReset ? dayAdjustments.slice(lastResetIdx + 1) : dayAdjustments;
+
+    // Apenas atestado, feriado, folga ou outro/abono abonam a jornada do dia.
+    // Compensação de horas e pagamento de hora extra NUNCA abonam o dia: somam/subtraem exatamente as horas lançadas!
+    const hasExcuseAdjustment = effectiveAdjustments.some(
+      a => a.type === 'medical_certificate' || a.type === 'holiday' || a.type === 'day_off' || a.type === 'other'
+    );
+    const hasAbsenceAdjustment = effectiveAdjustments.some(a => a.type === 'absence');
+
+    if (!hasReset && hasExcuseAdjustment && isWorkDay) {
+      workedMinutes = Math.max(workedMinutes, expectedMinutes);
     }
 
     // Se for dia futuro e não houver batida, não cobra a jornada esperada
@@ -572,29 +665,49 @@ function HRTimesheetContent() {
       expectedMinutes = 0;
     }
 
-    let balance = workedMinutes - expectedMinutes;
+    const hasCompletedShift = records.some(r => r.type === 'clock_out') || validRecords.length >= 4;
+    const isInProgressToday = isToday && isWorkDay && !hasCompletedShift && !hasAbsenceAdjustment && !hasExcuseAdjustment && !hasReset;
 
-    // Aplica ajuste de horas manuais (ex: para zerar banco ou baixa de hora extra paga)
-    if (adjustment?.hoursToAcknowledge) {
-      balance += (adjustment.hoursToAcknowledge * 60);
+    let workdayBalance = 0;
+    if (hasReset) {
+      // No dia do zeramento, o saldo do expediente até o zeramento é zerado
+      workdayBalance = 0;
+    } else if (isInProgressToday) {
+      // Hoje com jornada ainda em andamento (sem saída registrada): não desconta falta antes do fim do expediente
+      workdayBalance = workedMinutes > expectedMinutes ? workedMinutes - expectedMinutes : 0;
+    } else {
+      workdayBalance = workedMinutes - expectedMinutes;
+      // Tolerância de 10 minutos (Art. 58, § 1º da CLT) aplicada apenas à diferença natural da jornada
+      if (isWorkDay && Math.abs(workdayBalance) <= 10) {
+        workdayBalance = 0;
+      }
     }
 
-    // Tolerância de 10 minutos (Art. 58, § 1º da CLT)
-    // Se o saldo do dia for de até 10 minutos (atrasos ou extras), consideramos como tempo neutro.
-    if (isWorkDay && Math.abs(balance) <= 10 && !adjustment?.hoursToAcknowledge) {
-      balance = 0;
-    }
+    // Soma todos os ajustes manuais de horas (Compensação +/- e Baixa p/ Pgto H.E. -)
+    const manualAdjustmentMinutes = effectiveAdjustments.reduce(
+      (sum, adj) => sum + getAdjustmentMinutes(adj),
+      0
+    );
+
+    const balance = Math.round(workdayBalance + manualAdjustmentMinutes);
 
     const isWeekend = !isWorkDay;
 
     let status = 'Jornada Normal';
-    if (adjustment) {
-      if (adjustment.type === 'bank_payout') {
-        const hVal = adjustment.hoursToAcknowledge ? Math.abs(adjustment.hoursToAcknowledge) : 0;
-        status = `Baixa p/ Pgto H.E. (-${hVal}h)`;
-      } else {
-        status = ADJUSTMENT_LABELS[adjustment.type];
-      }
+    if (dayAdjustments.length > 0) {
+      const displayAdjs = hasReset ? [dayAdjustments[lastResetIdx], ...effectiveAdjustments] : effectiveAdjustments;
+      status = displayAdjs.map(adj => {
+        const mins = getAdjustmentMinutes(adj);
+        if (adj.type === 'bank_payout') {
+          return `Baixa H.E. (${formatSignedMinutes(mins)})`;
+        }
+        if (adj.type === 'compensation') {
+          return `Compensação (${formatSignedMinutes(mins)})`;
+        }
+        return ADJUSTMENT_LABELS[adj.type];
+      }).join(' • ');
+    } else if (isInProgressToday) {
+      status = validRecords.length > 0 ? 'Em Andamento' : 'Aguardando Registro';
     } else if (isFutureDay && workedMinutes === 0) {
       status = isWorkDay ? 'Jornada Planejada' : 'Descanso (DSR)';
     } else if (isWeekend) {
@@ -607,15 +720,15 @@ function HRTimesheetContent() {
       status = 'Débito Banco de Horas';
     }
 
-    return { worked: workedMinutes, expected: expectedMinutes, balance, isWeekend, status };
-  };
-
-  const formatMinutes = (min: number) => {
-    const sign = min < 0 ? '-' : '';
-    const absMin = Math.abs(min);
-    const h = Math.floor(absMin / 60);
-    const m = absMin % 60;
-    return `${sign}${h.toString().padStart(2, '0')}:${m.toString().padStart(2, '0')}`;
+    return {
+      worked: Math.round(workedMinutes),
+      expected: Math.round(expectedMinutes),
+      balance,
+      isWeekend,
+      status,
+      hasReset,
+      effectiveAdjustments
+    };
   };
 
   const fullHistory = useMemo(() => {
@@ -628,21 +741,22 @@ function HRTimesheetContent() {
       const dayStr = format(day, 'yyyy-MM-dd');
       const dayRecords = rawAttendance?.filter(r => {
         if (!r.timestamp) return false;
-        const date = r.timestamp instanceof Timestamp ? r.timestamp.toDate() : new Date(r.timestamp);
+        const date = parseAttendanceDate(r.timestamp);
         return format(date, 'yyyy-MM-dd') === dayStr;
       }).sort((a, b) => {
-        const tA = a.timestamp instanceof Timestamp ? a.timestamp.toMillis() : (a.timestamp ? new Date(a.timestamp).getTime() : 0);
-        const tB = b.timestamp instanceof Timestamp ? b.timestamp.toMillis() : (b.timestamp ? new Date(b.timestamp).getTime() : 0);
+        const tA = a.timestamp ? parseAttendanceDate(a.timestamp).getTime() : 0;
+        const tB = b.timestamp ? parseAttendanceDate(b.timestamp).getTime() : 0;
         return tA - tB;
       }) || [];
 
-      const dayAdj = formData.adjustments?.find(a => {
+      // Mantém TODOS os ajustes do dia na ordem em que foram registrados
+      const dayAdjustments = (formData.adjustments || []).filter(a => {
         if (!a.date) return false;
-        const adjDateObj = a.date instanceof Timestamp ? a.date.toDate() : new Date(a.date);
+        const adjDateObj = parseAttendanceDate(a.date);
         return isSameDay(adjDateObj, day);
       });
 
-      return { date: day, records: dayRecords, adjustment: dayAdj };
+      return { date: day, records: dayRecords, adjustments: dayAdjustments };
     });
   }, [rawAttendance, formData.adjustments, isClient, viewDate]);
 
@@ -655,13 +769,14 @@ function HRTimesheetContent() {
 
     // 1. Calcular o saldo acumulado carregado dos meses anteriores
     const startOfCurrentMonth = startOfMonth(viewDate);
+    const toStartOfDay = (d: Date) => new Date(d.getFullYear(), d.getMonth(), d.getDate());
     
     const getCalculationStartDate = () => {
       const endOfCurrentMonth = endOfMonth(viewDate);
       const resets = (formData.adjustments || [])
         .filter(a => a.type === 'bank_reset' && a.date)
         .map(a => ({
-          date: a.date instanceof Timestamp ? a.date.toDate() : new Date(a.date),
+          date: parseAttendanceDate(a.date),
           adj: a
         }))
         .filter(a => a.date <= endOfCurrentMonth)
@@ -671,14 +786,12 @@ function HRTimesheetContent() {
       const minStartDate = new Date(2026, 5, 1); // 5 represents June (0-indexed)
 
       if (resets.length > 0) {
-        const rDate = resets[0].date;
+        const rDate = toStartOfDay(resets[0].date);
         return rDate < minStartDate ? minStartDate : rDate;
       }
 
       if (selectedEmployee?.hireDate) {
-        const hDate = selectedEmployee.hireDate instanceof Timestamp 
-          ? selectedEmployee.hireDate.toDate() 
-          : new Date(selectedEmployee.hireDate);
+        const hDate = toStartOfDay(parseAttendanceDate(selectedEmployee.hireDate));
         return hDate < minStartDate ? minStartDate : hDate;
       }
 
@@ -686,51 +799,50 @@ function HRTimesheetContent() {
       if (rawAttendance && rawAttendance.length > 0) {
         rawAttendance.forEach(r => {
           if (r.timestamp) {
-            const d = r.timestamp instanceof Timestamp ? r.timestamp.toDate() : new Date(r.timestamp);
+            const d = toStartOfDay(parseAttendanceDate(r.timestamp));
             if (d < earliest) earliest = d;
           }
         });
       }
       (formData.adjustments || []).forEach(a => {
         if (a.date) {
-          const d = a.date instanceof Timestamp ? a.date.toDate() : new Date(a.date);
+          const d = toStartOfDay(parseAttendanceDate(a.date));
           if (d < earliest) earliest = d;
         }
       });
       return earliest < minStartDate ? minStartDate : earliest;
     };
 
-    const calcStart = getCalculationStartDate();
+    const calcStart = toStartOfDay(getCalculationStartDate());
+    const prevEnd = new Date(startOfCurrentMonth.getFullYear(), startOfCurrentMonth.getMonth(), startOfCurrentMonth.getDate() - 1);
     let previousCredits = 0;
     let previousDebits = 0;
 
-    if (calcStart < startOfCurrentMonth) {
+    if (calcStart <= prevEnd) {
       try {
         const prevDays = eachDayOfInterval({
           start: calcStart,
-          end: new Date(startOfCurrentMonth.getTime() - 24 * 60 * 60 * 1000)
+          end: prevEnd
         });
 
         prevDays.forEach(day => {
-          const dayAdj = formData.adjustments?.find(a => {
+          const dayAdjs = (formData.adjustments || []).filter(a => {
             if (!a.date) return false;
-            const adjDateObj = a.date instanceof Timestamp ? a.date.toDate() : new Date(a.date);
-            return isSameDay(adjDateObj, day);
+            return isSameDay(parseAttendanceDate(a.date), day);
           });
-
-          if (dayAdj?.type === 'bank_reset') {
-            previousCredits = 0;
-            previousDebits = 0;
-          }
 
           const dayStr = format(day, 'yyyy-MM-dd');
           const dayRecords = rawAttendance?.filter(r => {
             if (!r.timestamp) return false;
-            const date = r.timestamp instanceof Timestamp ? r.timestamp.toDate() : new Date(r.timestamp);
+            const date = parseAttendanceDate(r.timestamp);
             return format(date, 'yyyy-MM-dd') === dayStr;
           }) || [];
 
-          const stats = calculateHours(dayRecords, day, dayAdj);
+          const stats = calculateHours(dayRecords, day, dayAdjs);
+          if (stats.hasReset) {
+            previousCredits = 0;
+            previousDebits = 0;
+          }
           if (stats.balance > 0) previousCredits += stats.balance;
           if (stats.balance < 0) previousDebits += Math.abs(stats.balance);
         });
@@ -741,39 +853,54 @@ function HRTimesheetContent() {
 
     // 2. Calcular os valores do mês atual
     fullHistory.forEach(day => {
-      if (day.adjustment?.type === 'bank_reset') {
-        totalWorked = 0;
+      const stats = calculateHours(day.records, day.date, day.adjustments);
+      if (stats.hasReset) {
         totalCredits = 0;
         totalDebits = 0;
-        totalAbsences = 0;
-        totalCertificates = 0;
         previousCredits = 0;
         previousDebits = 0;
       }
 
-      const stats = calculateHours(day.records, day.date, day.adjustment);
       totalWorked += stats.worked;
       if (stats.balance > 0) totalCredits += stats.balance;
       if (stats.balance < 0) totalDebits += Math.abs(stats.balance);
 
-      if (stats.status === 'Falta' || day.adjustment?.type === 'absence') totalAbsences++;
-      if (day.adjustment?.type === 'medical_certificate') totalCertificates++;
+      if (stats.status === 'Falta' || day.adjustments.some(a => a.type === 'absence')) totalAbsences++;
+      if (day.adjustments.some(a => a.type === 'medical_certificate')) totalCertificates++;
     });
 
-    const previousBalance = previousCredits - previousDebits;
-    const currentMonthBalance = totalCredits - totalDebits;
-    const finalBalance = previousBalance + currentMonthBalance;
+    const previousBalance = Math.round(previousCredits - previousDebits);
+    const currentMonthBalance = Math.round(totalCredits - totalDebits);
+    const finalBalance = Math.round(previousBalance + currentMonthBalance);
 
     return {
-      worked: totalWorked,
-      credits: totalCredits,
-      debits: totalDebits,
+      worked: Math.round(totalWorked),
+      credits: Math.round(totalCredits),
+      debits: Math.round(totalDebits),
       previousBalance,
       balance: finalBalance,
       absences: totalAbsences,
       certificates: totalCertificates
     };
   }, [fullHistory, formData.workSchedule, formData.adjustments, selectedEmployee, rawAttendance, viewDate]);
+
+  // Lista todas as ocorrências / ajustes lançados no mês atual para visualização e remoção
+  const monthlyAdjustments = useMemo(() => {
+    const start = startOfMonth(viewDate);
+    const end = endOfMonth(viewDate);
+    return (formData.adjustments || [])
+      .filter(a => {
+        if (!a.date) return false;
+        const d = parseAttendanceDate(a.date);
+        return d >= start && d <= end;
+      })
+      .map(a => ({
+        ...a,
+        parsedDate: parseAttendanceDate(a.date),
+        minutes: getAdjustmentMinutes(a)
+      }))
+      .sort((a, b) => a.parsedDate.getTime() - b.parsedDate.getTime());
+  }, [formData.adjustments, viewDate]);
 
   // Coleta as batidas justificadas para a legenda detalhada (com horário e data)
   const justifiedPunches = useMemo(() => {
@@ -991,16 +1118,60 @@ function HRTimesheetContent() {
               </Select>
             </div>
             {(adjType === 'bank_payout' || adjType === 'compensation') && (
-              <div className="space-y-2">
-                <Label>{adjType === 'bank_payout' ? 'Quantidade de Horas a Pagar / Descontar (ex: 5)' : 'Quantidade de Horas (ex: 5)'}</Label>
-                <Input 
-                  type="number" 
-                  step="0.5" 
-                  min="0.1" 
-                  placeholder="Ex: 5" 
-                  value={adjHours} 
-                  onChange={(e) => setAdjHours(e.target.value)} 
-                />
+              <div className="space-y-3 bg-muted/20 p-3 rounded-lg border border-primary/10">
+                {adjType === 'compensation' && (
+                  <div className="space-y-1.5">
+                    <Label className="text-xs font-bold uppercase text-muted-foreground">Operação no Banco de Horas</Label>
+                    <div className="grid grid-cols-2 gap-2">
+                      <Button
+                        type="button"
+                        size="sm"
+                        variant={adjDirection === 'credit' ? 'default' : 'outline'}
+                        className={cn(adjDirection === 'credit' && "bg-emerald-600 hover:bg-emerald-700 text-white")}
+                        onClick={() => setAdjDirection('credit')}
+                      >
+                        + Adicionar (Crédito)
+                      </Button>
+                      <Button
+                        type="button"
+                        size="sm"
+                        variant={adjDirection === 'debit' ? 'default' : 'outline'}
+                        className={cn(adjDirection === 'debit' && "bg-red-600 hover:bg-red-700 text-white")}
+                        onClick={() => setAdjDirection('debit')}
+                      >
+                        - Descontar (Débito)
+                      </Button>
+                    </div>
+                  </div>
+                )}
+                <div className="space-y-1.5">
+                  <Label>
+                    {adjType === 'bank_payout'
+                      ? 'Quantidade de Horas a Pagar / Descontar (ex: 05:00 ou 1:30)'
+                      : 'Quantidade de Horas (ex: 01:00, 02:30 ou 1.5)'}
+                  </Label>
+                  <Input
+                    type="text"
+                    placeholder="Ex: 01:00 ou 02:30"
+                    value={adjHours}
+                    onChange={(e) => setAdjHours(e.target.value)}
+                  />
+                  {adjHours && Math.abs(parseHoursInputToMinutes(adjHours)) > 0 && (() => {
+                    const absM = Math.abs(parseHoursInputToMinutes(adjHours));
+                    const isNeg = adjType === 'bank_payout' || adjHours.trim().startsWith('-') || (adjType === 'compensation' && adjDirection === 'debit');
+                    const signedM = isNeg ? -absM : absM;
+                    return (
+                      <p className={cn("text-xs font-mono font-semibold", signedM >= 0 ? "text-emerald-600" : "text-red-600")}>
+                        Será lançado no banco: {formatSignedMinutes(signedM)}
+                        {adjHours.includes('.') && !adjHours.includes(':') && (
+                          <span className="text-[10px] text-muted-foreground font-sans ml-1">
+                            (dica: para horas e minutos exatos use HH:MM, ex: 05:02)
+                          </span>
+                        )}
+                      </p>
+                    );
+                  })()}
+                </div>
               </div>
             )}
             <div className="space-y-2">
@@ -1358,10 +1529,31 @@ function HRTimesheetContent() {
                   <CardDescription>Detalhamento diário da jornada contratada vs. realizada.</CardDescription>
                 </div>
                 <div className="flex flex-wrap gap-2">
-                  <Button variant="outline" size="sm" onClick={() => setIsAdjDialogOpen(true)}>
-                    <Stethoscope className="mr-2 h-4 w-4" /> Lançar Atestado/Falta
+                  <Button
+                    variant="outline"
+                    size="sm"
+                    onClick={() => {
+                      setAdjDate(new Date());
+                      setAdjEndDate(new Date());
+                      setAdjDirection('credit');
+                      setAdjHours('');
+                      setAdjNotes('');
+                      setIsAdjDialogOpen(true);
+                    }}
+                  >
+                    <Stethoscope className="mr-2 h-4 w-4" /> Lançar Atestado/Falta/Compensação
                   </Button>
-                  <Button variant="outline" size="sm" className="text-emerald-700 border-emerald-300 hover:bg-emerald-50 dark:text-emerald-400 dark:border-emerald-800 dark:hover:bg-emerald-950/40 font-semibold" onClick={() => setIsPayoutDialogOpen(true)}>
+                  <Button
+                    variant="outline"
+                    size="sm"
+                    className="text-emerald-700 border-emerald-300 hover:bg-emerald-50 dark:text-emerald-400 dark:border-emerald-800 dark:hover:bg-emerald-950/40 font-semibold"
+                    onClick={() => {
+                      setPayoutDate(new Date());
+                      setPayoutHours('');
+                      setPayoutNotes('');
+                      setIsPayoutDialogOpen(true);
+                    }}
+                  >
                     <DollarSign className="mr-2 h-4 w-4 text-emerald-600" /> Pagar Hora Extra (Baixa Banco)
                   </Button>
                   <Button variant="outline" size="sm" className="text-amber-600 border-amber-200 hover:bg-amber-50" onClick={() => setIsResetDialogOpen(true)}>
@@ -1386,10 +1578,10 @@ function HRTimesheetContent() {
                     </TableHeader>
                     <TableBody>
                       {fullHistory.map((day) => {
-                        const stats = calculateHours(day.records, day.date, day.adjustment);
+                        const stats = calculateHours(day.records, day.date, day.adjustments);
                         const sortedRecords = [...day.records].sort((a,b) => {
-                          const tA = a.timestamp instanceof Timestamp ? a.timestamp.toDate().getTime() : new Date(a.timestamp).getTime();
-                          const tB = b.timestamp instanceof Timestamp ? b.timestamp.toDate().getTime() : new Date(b.timestamp).getTime();
+                          const tA = parseAttendanceDate(a.timestamp).getTime();
+                          const tB = parseAttendanceDate(b.timestamp).getTime();
                           return tA - tB;
                         });
                         const clockIn = sortedRecords[0];
@@ -1410,7 +1602,7 @@ function HRTimesheetContent() {
 
                             <TableCell className="text-center border-r border-black bg-muted/5 font-mono print:font-bold">{formatMinutes(stats.worked)}</TableCell>
                             <TableCell className={cn("text-center font-bold border-r border-black font-mono", stats.balance > 0 ? "text-emerald-600" : stats.balance < 0 ? "text-red-600" : "text-muted-foreground")}>
-                              {stats.balance !== 0 ? formatMinutes(stats.balance) : '--:--'}
+                              {stats.balance !== 0 ? formatSignedMinutes(stats.balance) : '--:--'}
                             </TableCell>
                             <TableCell className="pl-4 print:pl-2">
                               <span className={cn("text-[9px] print:text-[6.5pt] uppercase font-semibold",
@@ -1439,7 +1631,7 @@ function HRTimesheetContent() {
                       <span className="font-bold text-right font-mono">{formatMinutes(monthlySummary.worked)}</span>
                       <span className="text-muted-foreground">Saldo Anterior (Carregado):</span>
                       <span className={cn("font-bold text-right font-mono", (monthlySummary.previousBalance || 0) > 0 ? "text-emerald-600" : (monthlySummary.previousBalance || 0) < 0 ? "text-red-600" : "text-muted-foreground")}>
-                        {monthlySummary.previousBalance !== 0 ? formatMinutes(monthlySummary.previousBalance || 0) : '00:00'}
+                        {formatSignedMinutes(monthlySummary.previousBalance || 0)}
                       </span>
                       <span className="text-muted-foreground">Créditos do Mês:</span>
                       <span className="font-bold text-right text-emerald-600 font-mono">+{formatMinutes(monthlySummary.credits)}</span>
@@ -1448,7 +1640,7 @@ function HRTimesheetContent() {
                       <div className="col-span-2 border-t border-dashed border-black mt-1 pt-1 flex justify-between items-center">
                         <span className="font-bold text-[10px]">SALDO FINAL ACUMULADO:</span>
                         <Badge className={cn("text-[10px] font-mono px-3 h-5", monthlySummary.balance >= 0 ? "bg-emerald-600" : "bg-red-600")}>
-                          {formatMinutes(monthlySummary.balance)}
+                          {formatSignedMinutes(monthlySummary.balance)}
                         </Badge>
                       </div>
                     </div>
@@ -1467,6 +1659,50 @@ function HRTimesheetContent() {
                     </div>
                   </div>
                 </div>
+
+                {/* Seção de Ocorrências e Ajustes do Mês (permite auditar e excluir lançamentos errados) */}
+                {monthlyAdjustments.length > 0 && (
+                  <div className="mt-4 p-4 border-t border-black print:mt-2 print:p-2">
+                    <h4 className="text-[10px] font-bold uppercase mb-2 flex items-center gap-2 text-primary">
+                      <History className="h-3 w-3" /> Ocorrências e Ajustes do Banco no Mês ({monthlyAdjustments.length})
+                    </h4>
+                    <div className="space-y-1.5">
+                      {monthlyAdjustments.map((adj) => (
+                        <div
+                          key={adj.id}
+                          className="flex items-center justify-between gap-2 text-[10px] print:text-[7pt] p-2 print:p-0.5 rounded-md bg-muted/30 print:bg-transparent border border-border/60 print:border-none"
+                        >
+                          <div className="flex flex-wrap items-center gap-2">
+                            <span className="font-mono font-bold text-foreground">
+                              {format(adj.parsedDate, 'dd/MM/yyyy')}
+                            </span>
+                            <Badge variant="outline" className="text-[9px] h-4 px-1.5 uppercase">
+                              {ADJUSTMENT_LABELS[adj.type] || adj.type}
+                            </Badge>
+                            {adj.minutes !== 0 && (
+                              <span className={cn("font-mono font-bold", adj.minutes > 0 ? "text-emerald-600" : "text-red-600")}>
+                                {formatSignedMinutes(adj.minutes)}
+                              </span>
+                            )}
+                            {adj.description && (
+                              <span className="text-muted-foreground italic">— {adj.description}</span>
+                            )}
+                          </div>
+                          <Button
+                            type="button"
+                            variant="ghost"
+                            size="icon"
+                            className="h-6 w-6 text-destructive hover:bg-destructive/10 shrink-0 print:hidden"
+                            title="Remover esta ocorrência"
+                            onClick={() => handleDeleteAdjustment(adj.id)}
+                          >
+                            <Trash2 className="h-3.5 w-3.5" />
+                          </Button>
+                        </div>
+                      ))}
+                    </div>
+                  </div>
+                )}
 
                 {/* Seção de Notas Explicativas Refinada (Visível na tela e na impressão) */}
                 {justifiedPunches.length > 0 && (
