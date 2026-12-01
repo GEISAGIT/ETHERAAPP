@@ -3,11 +3,13 @@ import type { Contract, ExpenseTransaction, UserProfile } from '@/lib/types';
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@/components/ui/card';
 import { Button } from '@/components/ui/button';
 import { Badge } from '@/components/ui/badge';
+import { Input } from '@/components/ui/input';
+import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select';
 import { addMonths, addYears, format, isAfter, startOfDay, isBefore, differenceInDays, startOfMonth, endOfMonth, isWithinInterval } from 'date-fns';
 import { ptBR } from 'date-fns/locale';
-import { useState, useEffect, useCallback } from 'react';
+import { useState, useEffect, useCallback, useMemo } from 'react';
 import { PayRecurringTransactionDialog } from './pay-recurring-transaction-dialog';
-import { AlertCircleIcon, CheckCircle2, MoreHorizontal, Trash2, XCircle } from 'lucide-react';
+import { AlertCircleIcon, CheckCircle2, MoreHorizontal, Search, Trash2, X, XCircle } from 'lucide-react';
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigger } from '../ui/dropdown-menu';
 import { useToast } from '@/hooks/use-toast';
 
@@ -113,6 +115,10 @@ export function RecurringTransactions({ contracts, expenses, userProfile, onDele
     const [selectedPayment, setSelectedPayment] = useState<{contract: Contract, dueDate: Date} | null>(null);
     const [upcomingPayments, setUpcomingPayments] = useState<(Contract & { paymentStatus: PaymentStatus })[]>([]);
     const [optimisticPaidKeys, setOptimisticPaidKeys] = useState<Set<string>>(() => new Set());
+    const [searchTerm, setSearchTerm] = useState('');
+    const [filterMonth, setFilterMonth] = useState<string>('all');
+    const [filterStatus, setFilterStatus] = useState<string>('all');
+    const [filterContract, setFilterContract] = useState<string>('all');
     const [isClient, setIsClient] = useState(false);
     const { toast } = useToast();
     const isAdmin = userProfile?.role === 'admin';
@@ -219,9 +225,55 @@ export function RecurringTransactions({ contracts, expenses, userProfile, onDele
         }
     };
 
-    const overdueCount = upcomingPayments.filter(p => p.paymentStatus.status === 'Vencido').length;
-    const upcomingCount = upcomingPayments.length - overdueCount;
-    const totalPendingAmount = upcomingPayments.reduce((sum, p) => sum + (Number(p.amount) || 0), 0);
+    const availableMonths = useMemo(() => {
+        const map = new Map<string, string>();
+        upcomingPayments.forEach(p => {
+            const key = format(p.paymentStatus.dueDate, 'yyyy-MM');
+            if (!map.has(key)) {
+                map.set(key, format(p.paymentStatus.dueDate, 'MMM/yyyy', { locale: ptBR }));
+            }
+        });
+        return Array.from(map.entries()).sort((a, b) => a[0].localeCompare(b[0]));
+    }, [upcomingPayments]);
+
+    const availableContracts = useMemo(() => {
+        const map = new Map<string, string>();
+        upcomingPayments.forEach(p => {
+            if (!map.has(p.id)) {
+                map.set(p.id, p.name);
+            }
+        });
+        return Array.from(map.entries()).sort((a, b) => a[1].localeCompare(b[1], 'pt-BR'));
+    }, [upcomingPayments]);
+
+    const filteredPayments = useMemo(() => {
+        const term = searchTerm.trim().toLowerCase();
+        return upcomingPayments.filter(p => {
+            if (term) {
+                const nameMatch = p.name.toLowerCase().includes(term);
+                const catMatch = (p.fullCategoryPath?.description || '').toLowerCase().includes(term);
+                const groupMatch = (p.fullCategoryPath?.category || '').toLowerCase().includes(term);
+                if (!nameMatch && !catMatch && !groupMatch) return false;
+            }
+            if (filterContract !== 'all' && p.id !== filterContract) return false;
+            if (filterMonth !== 'all' && format(p.paymentStatus.dueDate, 'yyyy-MM') !== filterMonth) return false;
+            if (filterStatus !== 'all' && p.paymentStatus.status !== filterStatus) return false;
+            return true;
+        });
+    }, [upcomingPayments, searchTerm, filterContract, filterMonth, filterStatus]);
+
+    const hasActiveFilters = searchTerm.trim() !== '' || filterContract !== 'all' || filterMonth !== 'all' || filterStatus !== 'all';
+
+    const handleClearFilters = () => {
+        setSearchTerm('');
+        setFilterContract('all');
+        setFilterMonth('all');
+        setFilterStatus('all');
+    };
+
+    const overdueCount = filteredPayments.filter(p => p.paymentStatus.status === 'Vencido').length;
+    const upcomingCount = filteredPayments.length - overdueCount;
+    const totalPendingAmount = filteredPayments.reduce((sum, p) => sum + (Number(p.amount) || 0), 0);
 
     const getStatusComponent = (paymentStatus: PaymentStatus) => {
         switch (paymentStatus.status) {
@@ -297,16 +349,81 @@ export function RecurringTransactions({ contracts, expenses, userProfile, onDele
                         </div>
                     )}
                 </CardHeader>
-                <CardContent>
+                <CardContent className="space-y-4">
+                    {upcomingPayments.length > 0 && (
+                        <div className="flex flex-col md:flex-row flex-wrap items-stretch md:items-center gap-2 rounded-lg border bg-muted/30 p-3">
+                            <div className="relative flex-1 min-w-[200px]">
+                                <Search className="absolute left-2.5 top-2.5 h-4 w-4 text-muted-foreground" />
+                                <Input
+                                    placeholder="Buscar conta ou categoria..."
+                                    value={searchTerm}
+                                    onChange={(e) => setSearchTerm(e.target.value)}
+                                    className="pl-8 h-9 bg-background"
+                                />
+                            </div>
+                            <Select value={filterContract} onValueChange={setFilterContract}>
+                                <SelectTrigger className="w-full md:w-[190px] h-9 bg-background">
+                                    <SelectValue placeholder="Contrato" />
+                                </SelectTrigger>
+                                <SelectContent>
+                                    <SelectItem value="all">Todas as contas</SelectItem>
+                                    {availableContracts.map(([id, name]) => (
+                                        <SelectItem key={id} value={id}>{name}</SelectItem>
+                                    ))}
+                                </SelectContent>
+                            </Select>
+                            <Select value={filterMonth} onValueChange={setFilterMonth}>
+                                <SelectTrigger className="w-full md:w-[155px] h-9 bg-background">
+                                    <SelectValue placeholder="Mês" />
+                                </SelectTrigger>
+                                <SelectContent>
+                                    <SelectItem value="all">Todos os meses</SelectItem>
+                                    {availableMonths.map(([key, label]) => (
+                                        <SelectItem key={key} value={key} className="uppercase">
+                                            Ref. {label}
+                                        </SelectItem>
+                                    ))}
+                                </SelectContent>
+                            </Select>
+                            <Select value={filterStatus} onValueChange={setFilterStatus}>
+                                <SelectTrigger className="w-full md:w-[165px] h-9 bg-background">
+                                    <SelectValue placeholder="Status" />
+                                </SelectTrigger>
+                                <SelectContent>
+                                    <SelectItem value="all">Todos os status</SelectItem>
+                                    <SelectItem value="Vencido">Vencido</SelectItem>
+                                    <SelectItem value="Vence hoje">Vence hoje</SelectItem>
+                                    <SelectItem value="Vence em breve">Vence em breve</SelectItem>
+                                    <SelectItem value="Em dia">Em dia</SelectItem>
+                                </SelectContent>
+                            </Select>
+                            {hasActiveFilters && (
+                                <Button variant="ghost" size="sm" onClick={handleClearFilters} className="h-9 px-2.5">
+                                    <X className="mr-1 h-4 w-4" />
+                                    Limpar
+                                </Button>
+                            )}
+                        </div>
+                    )}
+
                     {upcomingPayments.length === 0 ? (
                         <div className="flex h-40 items-center justify-center text-center">
                             <p className="text-muted-foreground">
                                 Nenhuma pendência de pagamento encontrada.
                             </p>
                         </div>
+                    ) : filteredPayments.length === 0 ? (
+                        <div className="flex h-36 flex-col items-center justify-center gap-2 text-center">
+                            <p className="text-muted-foreground">
+                                Nenhuma conta encontrada com os filtros selecionados.
+                            </p>
+                            <Button variant="outline" size="sm" onClick={handleClearFilters}>
+                                Limpar filtros
+                            </Button>
+                        </div>
                     ) : (
                         <div className="space-y-4">
-                            {upcomingPayments.map(payment => {
+                            {filteredPayments.map(payment => {
                                 const rowKey = `${payment.id}_${format(payment.paymentStatus.dueDate, 'yyyy-MM-dd')}`;
                                 const isAlreadyPaid = isRecurringCyclePaid(payment, payment.paymentStatus.dueDate, expenses, optimisticPaidKeys);
                                 const refLabel = format(payment.paymentStatus.dueDate, 'MMM/yyyy', { locale: ptBR });
