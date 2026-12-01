@@ -98,6 +98,11 @@ type PaymentStatus = {
     isDue: boolean;
 };
 
+const getDueDateForMonth = (year: number, month: number, dueDay: number): Date => {
+    const lastDayOfMonth = new Date(year, month + 1, 0).getDate();
+    return new Date(year, month, Math.min(dueDay, lastDayOfMonth));
+};
+
 export function RecurringTransactions({ contracts, expenses, userProfile, onDeleteContract }: { 
   contracts: Contract[], 
   expenses: ExpenseTransaction[],
@@ -127,34 +132,35 @@ export function RecurringTransactions({ contracts, expenses, userProfile, onDele
             if (contract.status !== 'active' || !contract.paymentDueDate) return;
 
             const { paymentFrequency, paymentDueDate, createdAt, expirationDate } = contract;
-            let searchDate = parseFirestoreDate(createdAt);
+            const frequencyFn = frequencyFunctionMap[paymentFrequency] || frequencyFunctionMap.monthly;
+            const createdDay = startOfDay(parseFirestoreDate(createdAt));
+            const expDate = expirationDate ? startOfDay(parseFirestoreDate(expirationDate)) : null;
 
-            while (true) {
-                let currentDueDate = new Date(searchDate.getFullYear(), searchDate.getMonth(), paymentDueDate);
+            let currentDueDate = getDueDateForMonth(createdDay.getFullYear(), createdDay.getMonth(), paymentDueDate);
+            if (isBefore(currentDueDate, createdDay)) {
+                const nextRaw = frequencyFn(currentDueDate, 1);
+                currentDueDate = getDueDateForMonth(nextRaw.getFullYear(), nextRaw.getMonth(), paymentDueDate);
+            }
 
-                if (isBefore(currentDueDate, searchDate)) {
-                    currentDueDate = frequencyFunctionMap[paymentFrequency](currentDueDate, 1);
-                }
+            let iterations = 0;
+            while (iterations < 120) {
+                iterations++;
 
-                if (expirationDate && isAfter(currentDueDate, parseFirestoreDate(expirationDate))) {
+                if (expDate && isAfter(currentDueDate, expDate)) {
                     break;
                 }
-                
-                if (differenceInDays(currentDueDate, today) > 365 * 2) {
+
+                const daysRemaining = differenceInDays(currentDueDate, today);
+
+                // Acumula todos os meses em aberto até o ciclo atual (e até 15 dias à frente),
+                // parando antes de gerar meses futuros distantes.
+                if (isAfter(currentDueDate, currentMonthEnd) && daysRemaining > 15) {
                     break;
                 }
 
                 const isPaid = isRecurringCyclePaid(contract, currentDueDate, expenses, optimisticPaidKeys);
 
                 if (!isPaid) {
-                    const daysRemaining = differenceInDays(currentDueDate, today);
-
-                    // Se o ciclo atual já foi pago e o próximo vencimento está em um mês futuro a mais de 15 dias,
-                    // não exibe na lista de pendências do ciclo atual (evita confusão e cliques duplicados).
-                    if (isAfter(currentDueDate, currentMonthEnd) && daysRemaining > 15) {
-                        break;
-                    }
-
                     let status: 'Vencido' | 'Vence hoje' | 'Vence em breve' | 'Em dia' = 'Em dia';
 
                     if (daysRemaining < 0) {
@@ -174,10 +180,10 @@ export function RecurringTransactions({ contracts, expenses, userProfile, onDele
                             isDue: true,
                         }
                     });
-                    break;
                 }
 
-                searchDate = frequencyFunctionMap[paymentFrequency](currentDueDate, 1);
+                const nextRaw = frequencyFn(currentDueDate, 1);
+                currentDueDate = getDueDateForMonth(nextRaw.getFullYear(), nextRaw.getMonth(), paymentDueDate);
             }
         });
 
@@ -213,15 +219,21 @@ export function RecurringTransactions({ contracts, expenses, userProfile, onDele
         }
     };
 
+    const overdueCount = upcomingPayments.filter(p => p.paymentStatus.status === 'Vencido').length;
+    const upcomingCount = upcomingPayments.length - overdueCount;
+    const totalPendingAmount = upcomingPayments.reduce((sum, p) => sum + (Number(p.amount) || 0), 0);
+
     const getStatusComponent = (paymentStatus: PaymentStatus) => {
         switch (paymentStatus.status) {
-            case 'Vencido':
+            case 'Vencido': {
+                const overdueDays = Math.abs(paymentStatus.daysRemaining);
                 return (
                     <Badge variant="destructive" className="items-center gap-1">
                         <XCircle className="h-3.5 w-3.5" />
-                        <span>Vencido</span>
+                        <span>Vencido há {overdueDays} {overdueDays === 1 ? 'dia' : 'dias'}</span>
                     </Badge>
                 );
+            }
             case 'Vence hoje':
                  return (
                     <Badge variant="destructive" className="bg-amber-500 hover:bg-amber-600 items-center gap-1">
@@ -233,7 +245,7 @@ export function RecurringTransactions({ contracts, expenses, userProfile, onDele
                 return (
                     <Badge variant="secondary" className="bg-amber-100 text-amber-800 border-amber-200 dark:bg-amber-900/50 dark:text-amber-300 dark:border-amber-700 items-center gap-1">
                         <AlertCircleIcon className="h-3.5 w-3.5" />
-                        <span>Vence em {paymentStatus.daysRemaining} dias</span>
+                        <span>Vence em {paymentStatus.daysRemaining} {paymentStatus.daysRemaining === 1 ? 'dia' : 'dias'}</span>
                     </Badge>
                 );
             default:
@@ -258,11 +270,32 @@ export function RecurringTransactions({ contracts, expenses, userProfile, onDele
                 onPaymentSuccess={handlePaymentSuccess}
             />
             <Card>
-                <CardHeader>
-                    <CardTitle>Próximos Vencimentos</CardTitle>
-                    <CardDescription>
-                        Estas são as suas próximas contas recorrentes baseadas nos seus contratos ativos. Contas já pagas no ciclo atual não são exibidas.
-                    </CardDescription>
+                <CardHeader className="flex flex-col sm:flex-row sm:items-start sm:justify-between gap-3">
+                    <div>
+                        <CardTitle>Próximos Vencimentos</CardTitle>
+                        <CardDescription>
+                            Contas recorrentes em aberto acumuladas por mês. Contas já pagas saem automaticamente da lista.
+                        </CardDescription>
+                    </div>
+                    {upcomingPayments.length > 0 && (
+                        <div className="flex flex-wrap items-center gap-2">
+                            {overdueCount > 0 && (
+                                <Badge variant="destructive">
+                                    {overdueCount} {overdueCount === 1 ? 'vencida' : 'vencidas'}
+                                </Badge>
+                            )}
+                            {upcomingCount > 0 && (
+                                <Badge variant="secondary">
+                                    {upcomingCount} {upcomingCount === 1 ? 'a vencer' : 'a vencer'}
+                                </Badge>
+                            )}
+                            {totalPendingAmount > 0 && (
+                                <Badge variant="outline" className="font-mono font-semibold">
+                                    Em aberto (fixas): {formatCurrency(totalPendingAmount)}
+                                </Badge>
+                            )}
+                        </div>
+                    )}
                 </CardHeader>
                 <CardContent>
                     {upcomingPayments.length === 0 ? (
@@ -276,10 +309,16 @@ export function RecurringTransactions({ contracts, expenses, userProfile, onDele
                             {upcomingPayments.map(payment => {
                                 const rowKey = `${payment.id}_${format(payment.paymentStatus.dueDate, 'yyyy-MM-dd')}`;
                                 const isAlreadyPaid = isRecurringCyclePaid(payment, payment.paymentStatus.dueDate, expenses, optimisticPaidKeys);
+                                const refLabel = format(payment.paymentStatus.dueDate, 'MMM/yyyy', { locale: ptBR });
                                 return (
                                 <div key={rowKey} className="flex flex-col sm:flex-row items-start sm:items-center justify-between gap-4 rounded-md border p-4">
                                     <div className="flex-1">
-                                        <p className="font-semibold">{payment.name}</p>
+                                        <div className="flex flex-wrap items-center gap-2">
+                                            <p className="font-semibold">{payment.name}</p>
+                                            <Badge variant="outline" className="text-[11px] uppercase">
+                                                Ref. {refLabel}
+                                            </Badge>
+                                        </div>
                                         <p className="text-sm text-muted-foreground">
                                             {payment.fullCategoryPath?.description || 'Sem categoria'}
                                         </p>
