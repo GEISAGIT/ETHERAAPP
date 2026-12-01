@@ -29,6 +29,9 @@ export type ExpenseTransaction = {
   costType?: 'fixed' | 'variable';
   notes?: string;
   receiptUrl?: string;
+  contractId?: string;
+  recurringDueDate?: string;
+  recurringKey?: string;
   updatedAt?: Timestamp;
   updatedBy?: string;
   fullCategoryPath?: {

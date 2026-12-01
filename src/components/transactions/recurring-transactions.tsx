@@ -5,10 +5,75 @@ import { Button } from '@/components/ui/button';
 import { Badge } from '@/components/ui/badge';
 import { addMonths, addYears, format, isAfter, startOfDay, isBefore, differenceInDays, startOfMonth, endOfMonth, isWithinInterval } from 'date-fns';
 import { ptBR } from 'date-fns/locale';
-import { useState, useMemo, useEffect } from 'react';
+import { useState, useEffect, useCallback } from 'react';
 import { PayRecurringTransactionDialog } from './pay-recurring-transaction-dialog';
 import { AlertCircleIcon, CheckCircle2, MoreHorizontal, Trash2, XCircle } from 'lucide-react';
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigger } from '../ui/dropdown-menu';
+import { useToast } from '@/hooks/use-toast';
+
+export function parseFirestoreDate(val: any): Date {
+    if (!val) return new Date(0);
+    if (val instanceof Date) return val;
+    if (typeof val.toDate === 'function') return val.toDate();
+    if (typeof val === 'object' && typeof val.seconds === 'number') {
+        return new Date(val.seconds * 1000);
+    }
+    const d = new Date(val);
+    return isNaN(d.getTime()) ? new Date(0) : d;
+}
+
+export function getRecurringKey(contractId: string, dueDate: Date): string {
+    return `${contractId}_${format(dueDate, 'yyyy-MM-dd')}`;
+}
+
+export function getRecurringDocId(contractId: string, dueDate: Date): string {
+    return `rec_${contractId}_${format(dueDate, 'yyyy-MM-dd')}`;
+}
+
+export function isRecurringCyclePaid(
+    contract: Contract,
+    dueDate: Date,
+    expenses: ExpenseTransaction[],
+    optimisticPaidKeys?: Set<string>
+): boolean {
+    const dueDateIso = format(dueDate, 'yyyy-MM-dd');
+    const dueDateBr = format(dueDate, 'dd/MM/yyyy');
+    const key = getRecurringKey(contract.id, dueDate);
+    const deterministicId = getRecurringDocId(contract.id, dueDate);
+
+    if (optimisticPaidKeys?.has(key)) {
+        return true;
+    }
+
+    const cycleStart = startOfMonth(dueDate);
+    const cycleEnd = endOfMonth(dueDate);
+
+    return expenses.some(expense => {
+        // 1. Match exato por ID determinístico ou metadados estruturados
+        if (expense.id === deterministicId) return true;
+        if (expense.recurringKey && expense.recurringKey === key) return true;
+        if (expense.contractId && expense.contractId === contract.id && expense.recurringDueDate === dueDateIso) {
+            return true;
+        }
+
+        // 2. Match exato para pagamentos recorrentes legados salvos com "Vencimento original: dd/MM/yyyy"
+        if (expense.description === contract.name && expense.notes?.includes(`Vencimento original: ${dueDateBr}`)) {
+            return true;
+        }
+
+        // 3. Fallback para lançamentos manuais antigos (sem "Vencimento original:") dentro do mês do vencimento
+        if (
+            expense.description === contract.name &&
+            !expense.recurringDueDate &&
+            !expense.notes?.includes('Vencimento original:')
+        ) {
+            const expDate = parseFirestoreDate(expense.date);
+            return isWithinInterval(expDate, { start: cycleStart, end: cycleEnd });
+        }
+
+        return false;
+    });
+}
 
 const formatCurrency = (value?: number) => {
     if (value === undefined) return 'Variável';
@@ -42,7 +107,9 @@ export function RecurringTransactions({ contracts, expenses, userProfile, onDele
     const [isPayDialogOpen, setIsPayDialogOpen] = useState(false);
     const [selectedPayment, setSelectedPayment] = useState<{contract: Contract, dueDate: Date} | null>(null);
     const [upcomingPayments, setUpcomingPayments] = useState<(Contract & { paymentStatus: PaymentStatus })[]>([]);
+    const [optimisticPaidKeys, setOptimisticPaidKeys] = useState<Set<string>>(() => new Set());
     const [isClient, setIsClient] = useState(false);
+    const { toast } = useToast();
     const isAdmin = userProfile?.role === 'admin';
 
     useEffect(() => {
@@ -54,12 +121,13 @@ export function RecurringTransactions({ contracts, expenses, userProfile, onDele
         
         const pendencies: (Contract & { paymentStatus: PaymentStatus })[] = [];
         const today = startOfDay(new Date());
+        const currentMonthEnd = endOfMonth(today);
 
         contracts.forEach(contract => {
             if (contract.status !== 'active' || !contract.paymentDueDate) return;
 
             const { paymentFrequency, paymentDueDate, createdAt, expirationDate } = contract;
-            let searchDate = createdAt.toDate();
+            let searchDate = parseFirestoreDate(createdAt);
 
             while (true) {
                 let currentDueDate = new Date(searchDate.getFullYear(), searchDate.getMonth(), paymentDueDate);
@@ -68,23 +136,25 @@ export function RecurringTransactions({ contracts, expenses, userProfile, onDele
                     currentDueDate = frequencyFunctionMap[paymentFrequency](currentDueDate, 1);
                 }
 
-                if (expirationDate && isAfter(currentDueDate, expirationDate.toDate())) {
+                if (expirationDate && isAfter(currentDueDate, parseFirestoreDate(expirationDate))) {
                     break;
                 }
                 
-                if(differenceInDays(currentDueDate, today) > 365 * 2) {
+                if (differenceInDays(currentDueDate, today) > 365 * 2) {
                     break;
                 }
 
-                const cycleStart = startOfMonth(currentDueDate);
-                const cycleEnd = endOfMonth(currentDueDate);
-                const isPaid = expenses.some(expense => 
-                    expense.description === contract.name &&
-                    isWithinInterval(expense.date.toDate(), { start: cycleStart, end: cycleEnd })
-                );
+                const isPaid = isRecurringCyclePaid(contract, currentDueDate, expenses, optimisticPaidKeys);
 
                 if (!isPaid) {
                     const daysRemaining = differenceInDays(currentDueDate, today);
+
+                    // Se o ciclo atual já foi pago e o próximo vencimento está em um mês futuro a mais de 15 dias,
+                    // não exibe na lista de pendências do ciclo atual (evita confusão e cliques duplicados).
+                    if (isAfter(currentDueDate, currentMonthEnd) && daysRemaining > 15) {
+                        break;
+                    }
+
                     let status: 'Vencido' | 'Vence hoje' | 'Vence em breve' | 'Em dia' = 'Em dia';
 
                     if (daysRemaining < 0) {
@@ -112,12 +182,35 @@ export function RecurringTransactions({ contracts, expenses, userProfile, onDele
         });
 
         setUpcomingPayments(pendencies.sort((a, b) => a.paymentStatus.dueDate.getTime() - b.paymentStatus.dueDate.getTime()));
-    }, [contracts, expenses, isClient]);
+    }, [contracts, expenses, optimisticPaidKeys, isClient]);
 
 
     const handlePayClick = (contract: Contract, dueDate: Date) => {
+        if (isRecurringCyclePaid(contract, dueDate, expenses, optimisticPaidKeys)) {
+            toast({
+                variant: 'destructive',
+                title: 'Vencimento já pago',
+                description: `O pagamento de "${contract.name}" referente a ${format(dueDate, 'dd/MM/yyyy')} já foi registrado.`,
+            });
+            return;
+        }
         setSelectedPayment({ contract, dueDate });
         setIsPayDialogOpen(true);
+    };
+
+    const handlePaymentSuccess = useCallback((recurringKey: string) => {
+        setOptimisticPaidKeys(prev => {
+            const next = new Set(prev);
+            next.add(recurringKey);
+            return next;
+        });
+    }, []);
+
+    const handleDialogOpenChange = (open: boolean) => {
+        setIsPayDialogOpen(open);
+        if (!open) {
+            setSelectedPayment(null);
+        }
     };
 
     const getStatusComponent = (paymentStatus: PaymentStatus) => {
@@ -158,8 +251,11 @@ export function RecurringTransactions({ contracts, expenses, userProfile, onDele
         <>
             <PayRecurringTransactionDialog 
                 open={isPayDialogOpen}
-                onOpenChange={setIsPayDialogOpen}
+                onOpenChange={handleDialogOpenChange}
                 payment={selectedPayment}
+                expenses={expenses}
+                optimisticPaidKeys={optimisticPaidKeys}
+                onPaymentSuccess={handlePaymentSuccess}
             />
             <Card>
                 <CardHeader>
@@ -177,8 +273,11 @@ export function RecurringTransactions({ contracts, expenses, userProfile, onDele
                         </div>
                     ) : (
                         <div className="space-y-4">
-                            {upcomingPayments.map(payment => (
-                                <div key={payment.id} className="flex flex-col sm:flex-row items-start sm:items-center justify-between gap-4 rounded-md border p-4">
+                            {upcomingPayments.map(payment => {
+                                const rowKey = `${payment.id}_${format(payment.paymentStatus.dueDate, 'yyyy-MM-dd')}`;
+                                const isAlreadyPaid = isRecurringCyclePaid(payment, payment.paymentStatus.dueDate, expenses, optimisticPaidKeys);
+                                return (
+                                <div key={rowKey} className="flex flex-col sm:flex-row items-start sm:items-center justify-between gap-4 rounded-md border p-4">
                                     <div className="flex-1">
                                         <p className="font-semibold">{payment.name}</p>
                                         <p className="text-sm text-muted-foreground">
@@ -194,8 +293,12 @@ export function RecurringTransactions({ contracts, expenses, userProfile, onDele
                                         </div>
                                     <div className="flex items-center justify-between sm:justify-start gap-2">
                                         {getStatusComponent(payment.paymentStatus)}
-                                        <Button size="sm" onClick={() => handlePayClick(payment, payment.paymentStatus.dueDate)}>
-                                            Pagar
+                                        <Button
+                                            size="sm"
+                                            disabled={isAlreadyPaid}
+                                            onClick={() => handlePayClick(payment, payment.paymentStatus.dueDate)}
+                                        >
+                                            {isAlreadyPaid ? 'Pago' : 'Pagar'}
                                         </Button>
                                         {isAdmin && (
                                             <DropdownMenu>
@@ -219,7 +322,8 @@ export function RecurringTransactions({ contracts, expenses, userProfile, onDele
                                     </div>
                                     </div>
                                 </div>
-                            ))}
+                                );
+                            })}
                         </div>
                     )}
                 </CardContent>

@@ -1,6 +1,6 @@
 'use client';
 
-import { useState, useEffect } from 'react';
+import { useState, useEffect, useRef } from 'react';
 import { Button } from '@/components/ui/button';
 import {
   Dialog,
@@ -21,16 +21,17 @@ import {
   FormMessage,
 } from '@/components/ui/form';
 import { Input } from '@/components/ui/input';
-import { useForm, useWatch } from 'react-hook-form';
+import { useForm } from 'react-hook-form';
 import { z } from 'zod';
 import { zodResolver } from '@hookform/resolvers/zod';
 import { useToast } from '@/hooks/use-toast';
-import { addDocumentNonBlocking, useFirestore, useUser, useStorage } from '@/firebase';
-import { collection, Timestamp, serverTimestamp } from 'firebase/firestore';
+import { useFirestore, useUser, useStorage } from '@/firebase';
+import { doc, getDoc, setDoc, Timestamp, serverTimestamp } from 'firebase/firestore';
 import { ref, uploadBytes, getDownloadURL } from 'firebase/storage';
-import type { Contract } from '@/lib/types';
+import type { Contract, ExpenseTransaction } from '@/lib/types';
 import { format } from 'date-fns';
 import { ptBR } from 'date-fns/locale';
+import { getRecurringDocId, getRecurringKey, isRecurringCyclePaid } from './recurring-transactions';
 
 const createFormSchema = (contractType: 'fixed' | 'variable') => {
     return z.object({
@@ -49,6 +50,9 @@ interface PayRecurringTransactionDialogProps {
     open: boolean;
     onOpenChange: (open: boolean) => void;
     payment: { contract: Contract; dueDate: Date } | null;
+    expenses?: ExpenseTransaction[];
+    optimisticPaidKeys?: Set<string>;
+    onPaymentSuccess?: (recurringKey: string) => void;
 }
 
 const formatCurrency = (value?: number) => {
@@ -60,8 +64,16 @@ const formatCurrency = (value?: number) => {
 };
 
 
-export function PayRecurringTransactionDialog({ open, onOpenChange, payment }: PayRecurringTransactionDialogProps) {
+export function PayRecurringTransactionDialog({
+  open,
+  onOpenChange,
+  payment,
+  expenses = [],
+  optimisticPaidKeys,
+  onPaymentSuccess,
+}: PayRecurringTransactionDialogProps) {
   const [isUploading, setIsUploading] = useState(false);
+  const submittingRef = useRef(false);
   const { toast } = useToast();
   const firestore = useFirestore();
   const storage = useStorage();
@@ -88,34 +100,69 @@ export function PayRecurringTransactionDialog({ open, onOpenChange, payment }: P
   }, [payment, form]);
 
   const onSubmit = async (values: FormValues) => {
+    if (submittingRef.current) return;
     if (!user || !firestore || !storage || !payment) {
       toast({ variant: 'destructive', title: 'Erro de sistema' });
       return;
     }
-    
+
+    const dueDateIso = format(payment.dueDate, 'yyyy-MM-dd');
+    const dueDateBr = format(payment.dueDate, 'dd/MM/yyyy');
+    const recurringKey = getRecurringKey(payment.contract.id, payment.dueDate);
+    const deterministicId = getRecurringDocId(payment.contract.id, payment.dueDate);
+
+    // Camada 1: Bloqueia duplicidade imediatamente via estado local e lista de despesas
+    if (isRecurringCyclePaid(payment.contract, payment.dueDate, expenses, optimisticPaidKeys)) {
+      toast({
+        variant: 'destructive',
+        title: 'Pagamento já registrado',
+        description: `O vencimento de ${dueDateBr} para "${payment.contract.name}" já consta como pago. Duplicidade bloqueada.`,
+      });
+      onOpenChange(false);
+      return;
+    }
+
+    submittingRef.current = true;
     setIsUploading(true);
 
-    let receiptUrl: string | undefined = undefined;
-    if (values.receipt) {
-        try {
-            const receiptRef = ref(storage, `receipts/${user.uid}/${Date.now()}_${values.receipt.name}`);
-            const snapshot = await uploadBytes(receiptRef, values.receipt);
-            receiptUrl = await getDownloadURL(snapshot.ref);
-        } catch (error) {
-            console.error("Erro no upload do comprovante:", error);
-            toast({
-                variant: 'destructive',
-                title: 'Erro no Upload',
-                description: 'Não foi possível enviar o comprovante. A transação não foi salva.',
-            });
-            setIsUploading(false);
-            return;
+    try {
+      const expenseDocRef = doc(firestore, 'expenses', deterministicId);
+
+      // Camada 2: Verificação direta no Firestore pelo ID determinístico antes de gravar
+      try {
+        const existingSnap = await getDoc(expenseDocRef);
+        if (existingSnap.exists()) {
+          onPaymentSuccess?.(recurringKey);
+          toast({
+            variant: 'destructive',
+            title: 'Pagamento já registrado',
+            description: `O vencimento de ${dueDateBr} para "${payment.contract.name}" já está pago no sistema.`,
+          });
+          onOpenChange(false);
+          return;
         }
-    }
-    
-    const expensesCollection = collection(firestore, 'expenses');
-    
-    const expenseData: Record<string, any> = {
+      } catch {
+        // Segue para gravação determinística caso a regra de leitura em doc inexistente restrinja getDoc
+      }
+
+      let receiptUrl: string | undefined = undefined;
+      if (values.receipt) {
+        try {
+          const receiptRef = ref(storage, `receipts/${user.uid}/${Date.now()}_${values.receipt.name}`);
+          const snapshot = await uploadBytes(receiptRef, values.receipt);
+          receiptUrl = await getDownloadURL(snapshot.ref);
+        } catch (error) {
+          console.error("Erro no upload do comprovante:", error);
+          toast({
+            variant: 'destructive',
+            title: 'Erro no Upload',
+            description: 'Não foi possível enviar o comprovante. A transação não foi salva.',
+          });
+          return;
+        }
+      }
+
+      const expenseData: Record<string, any> = {
         userId: user.uid,
         createdByName: user.displayName || 'Usuário',
         date: Timestamp.fromDate(values.paymentDate),
@@ -125,25 +172,42 @@ export function PayRecurringTransactionDialog({ open, onOpenChange, payment }: P
         costType: 'fixed',
         fullCategoryPath: payment.contract.fullCategoryPath,
         category: payment.contract.fullCategoryPath?.category || 'N/A', // Legacy
-        notes: `Pagamento recorrente. Vencimento original: ${format(payment.dueDate, 'dd/MM/yyyy')}`,
+        notes: `Pagamento recorrente. Vencimento original: ${dueDateBr}`,
+        contractId: payment.contract.id,
+        recurringDueDate: dueDateIso,
+        recurringKey,
         createdAt: serverTimestamp(),
         updatedAt: serverTimestamp(),
         updatedBy: user.uid,
-    };
+      };
 
-    if (receiptUrl) {
-      expenseData.receiptUrl = receiptUrl;
+      if (receiptUrl) {
+        expenseData.receiptUrl = receiptUrl;
+      }
+
+      // Camada 3: Gravação com ID determinístico (rec_<contractId>_<yyyy-MM-dd>) impede documentos duplicados mesmo em cliques simultâneos
+      await setDoc(expenseDocRef, expenseData);
+
+      // Remove imediatamente da lista de pendências na UI
+      onPaymentSuccess?.(recurringKey);
+
+      toast({
+        title: 'Pagamento Registrado!',
+        description: `O pagamento de "${payment.contract.name}" (vencimento ${dueDateBr}) foi registrado e removido das pendências.`,
+      });
+
+      onOpenChange(false);
+    } catch (error) {
+      console.error('Erro ao registrar pagamento recorrente:', error);
+      toast({
+        variant: 'destructive',
+        title: 'Erro ao registrar pagamento',
+        description: 'Não foi possível concluir o pagamento. Tente novamente.',
+      });
+    } finally {
+      submittingRef.current = false;
+      setIsUploading(false);
     }
-
-    addDocumentNonBlocking(expensesCollection, expenseData);
-    
-    toast({
-      title: 'Pagamento Registrado!',
-      description: `A despesa para "${payment.contract.name}" foi adicionada aos seus lançamentos.`,
-    });
-    
-    setIsUploading(false);
-    onOpenChange(false);
   };
   
   if (!payment) return null;
