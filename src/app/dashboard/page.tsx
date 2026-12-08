@@ -5,6 +5,7 @@ import { useFirestore, useUser, useMemoFirebase, useCollection, useDoc } from '@
 import type { Budget, Transaction, UserProfile, Contract, ExpenseTransaction } from '@/lib/types';
 import { collection, query, where, doc } from 'firebase/firestore';
 import { useMemo } from 'react';
+import { parseFirestoreDate } from '@/lib/recurring-utils';
 
 export default function DashboardPage() {
   const firestore = useFirestore();
@@ -59,8 +60,8 @@ export default function DashboardPage() {
     const combined = [...allIncomes, ...allExpenses];
     
     return combined.sort((a, b) => {
-        const dateA = a.date?.toMillis() ?? 0;
-        const dateB = b.date?.toMillis() ?? 0;
+        const dateA = parseFirestoreDate(a.date).getTime();
+        const dateB = parseFirestoreDate(b.date).getTime();
         return dateB - dateA;
     });
   }, [incomes, expenses]);

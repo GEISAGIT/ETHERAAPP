@@ -4,7 +4,7 @@ import { StatsCards } from './stats-cards';
 import { OverviewChart } from './overview-chart';
 import { RecentTransactions } from './recent-transactions';
 import { Alert, AlertDescription, AlertTitle } from '../ui/alert';
-import { AlertCircle, CalendarIcon } from 'lucide-react';
+import { AlertCircle, CalendarIcon, X } from 'lucide-react';
 import { Skeleton } from '../ui/skeleton';
 import { useState, useMemo } from 'react';
 import { DrilldownExpenseChart } from './drilldown-expense-chart';
@@ -17,7 +17,8 @@ import { ptBR } from 'date-fns/locale';
 import { Calendar } from '@/components/ui/calendar';
 import type { DateRange } from 'react-day-picker';
 import { ContractsOverview } from './contracts-overview';
-import { Badge } from '@/components/ui/badge';
+import { GeneralStatement } from './general-statement';
+import { parseFirestoreDate } from '@/lib/recurring-utils';
 
 
 export function DashboardClient({ transactions, budgets, contracts, expenses, isLoading }: { transactions: Transaction[], budgets: Budget[], contracts: Contract[], expenses: ExpenseTransaction[], isLoading: boolean }) {
@@ -32,7 +33,7 @@ export function DashboardClient({ transactions, budgets, contracts, expenses, is
     const toDate = filterDate.to || new Date(filterDate.from.getFullYear(), filterDate.from.getMonth(), filterDate.from.getDate(), 23, 59, 59);
 
     return transactions.filter(t => {
-      const transactionDate = t.date.toDate();
+      const transactionDate = parseFirestoreDate(t.date);
       return isWithinInterval(transactionDate, { start: filterDate.from!, end: toDate });
     });
   }, [transactions, filterDate]);
@@ -85,43 +86,55 @@ export function DashboardClient({ transactions, budgets, contracts, expenses, is
             Bem-vindo de volta! Aqui está um resumo das finanças da sua clínica.
           </p>
         </div>
-        <Popover>
-          <PopoverTrigger asChild>
-            <Button
-              id="date"
-              variant={"outline"}
-              className={cn(
-                "w-full justify-start text-left font-normal sm:w-auto",
-                !filterDate && "text-muted-foreground"
-              )}
-            >
-              <CalendarIcon className="mr-2 h-4 w-4" />
-              {filterDate?.from ? (
-                filterDate.to ? (
-                  <>
-                    {format(filterDate.from, "LLL dd, y", { locale: ptBR })} -{" "}
-                    {format(filterDate.to, "LLL dd, y", { locale: ptBR })}
-                  </>
+        <div className="flex items-center gap-2 w-full sm:w-auto">
+          <Popover>
+            <PopoverTrigger asChild>
+              <Button
+                id="date"
+                variant={"outline"}
+                className={cn(
+                  "flex-1 justify-start text-left font-normal sm:w-auto",
+                  !filterDate && "text-muted-foreground"
+                )}
+              >
+                <CalendarIcon className="mr-2 h-4 w-4" />
+                {filterDate?.from ? (
+                  filterDate.to ? (
+                    <>
+                      {format(filterDate.from, "LLL dd, y", { locale: ptBR })} -{" "}
+                      {format(filterDate.to, "LLL dd, y", { locale: ptBR })}
+                    </>
+                  ) : (
+                    format(filterDate.from, "LLL dd, y", { locale: ptBR })
+                  )
                 ) : (
-                  format(filterDate.from, "LLL dd, y", { locale: ptBR })
-                )
-              ) : (
-                <span>Todo o Período</span>
-              )}
+                  <span>Todo o Período</span>
+                )}
+              </Button>
+            </PopoverTrigger>
+            <PopoverContent className="w-auto p-0" align="end">
+              <Calendar
+                initialFocus
+                mode="range"
+                defaultMonth={filterDate?.from}
+                selected={filterDate}
+                onSelect={setFilterDate}
+                numberOfMonths={2}
+                locale={ptBR}
+              />
+            </PopoverContent>
+          </Popover>
+          {filterDate?.from && (
+            <Button
+              variant="ghost"
+              size="icon"
+              onClick={() => setFilterDate(undefined)}
+              title="Limpar filtro de período"
+            >
+              <X className="h-4 w-4" />
             </Button>
-          </PopoverTrigger>
-          <PopoverContent className="w-auto p-0" align="end">
-            <Calendar
-              initialFocus
-              mode="range"
-              defaultMonth={filterDate?.from}
-              selected={filterDate}
-              onSelect={setFilterDate}
-              numberOfMonths={2}
-              locale={ptBR}
-            />
-          </PopoverContent>
-        </Popover>
+          )}
+        </div>
       </header>
 
       {overspentBudgets.length > 0 && (
@@ -136,9 +149,10 @@ export function DashboardClient({ transactions, budgets, contracts, expenses, is
       )}
 
       <StatsCards transactions={filteredTransactions} />
+      <GeneralStatement transactions={filteredTransactions} />
       <div className="grid grid-cols-1 gap-8 lg:grid-cols-2">
-        <OverviewChart transactions={transactions} />
-        <RecentTransactions transactions={transactions} />
+        <OverviewChart transactions={filteredTransactions} />
+        <RecentTransactions transactions={filteredTransactions} />
       </div>
       <div className="grid grid-cols-1 gap-8">
         <DrilldownExpenseChart expenses={filteredExpenses} />

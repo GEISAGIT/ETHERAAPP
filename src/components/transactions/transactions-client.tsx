@@ -1,5 +1,5 @@
 'use client';
-import type { Transaction, UserProfile, ExpenseTransaction, Contract } from '@/lib/types';
+import type { Transaction, UserProfile, ExpenseTransaction, Contract, ContractBoleto } from '@/lib/types';
 import { columns } from '@/app/transactions/columns';
 import { DataTable } from '../data-table/data-table';
 import { AddTransactionDialog } from './add-transaction-dialog';
@@ -9,7 +9,7 @@ import { useState, useMemo } from 'react';
 import { EditTransactionDialog } from './edit-transaction-dialog';
 import { DeleteTransactionAlert } from './delete-transaction-alert';
 import { useFirestore, useUser, deleteDocumentNonBlocking } from '@/firebase';
-import { doc } from 'firebase/firestore';
+import { doc, serverTimestamp, setDoc, deleteField } from 'firebase/firestore';
 import { useToast } from '@/hooks/use-toast';
 import { DataTableToolbar } from '../data-table/data-table-toolbar';
 import { Button } from '../ui/button';
@@ -23,7 +23,7 @@ import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs"
 import { RecurringTransactions } from './recurring-transactions';
 import { DeleteContractAlert } from '../settings/delete-contract-alert';
 
-export function TransactionsClient({ data, contracts, expenses, userProfile, isLoading }: { data: Transaction[], contracts: Contract[], expenses: ExpenseTransaction[], userProfile: UserProfile | null | undefined, isLoading: boolean }) {
+export function TransactionsClient({ data, contracts, expenses, boletos = [], userProfile, isLoading }: { data: Transaction[], contracts: Contract[], expenses: ExpenseTransaction[], boletos?: ContractBoleto[], userProfile: UserProfile | null | undefined, isLoading: boolean }) {
   const [isEditOpen, setIsEditOpen] = useState(false);
   const [isDeleteAlertOpen, setIsDeleteAlertOpen] = useState(false);
   const [selectedTransaction, setSelectedTransaction] = useState<Transaction | null>(null);
@@ -130,6 +130,26 @@ export function TransactionsClient({ data, contracts, expenses, userProfile, isL
     const docRef = doc(firestore, collectionName, id);
     
     deleteDocumentNonBlocking(docRef);
+
+    // Se a despesa excluída tinha boleto vinculado, volta o status do boleto para 'pending'
+    if (type === 'expense') {
+      const exp = selectedTransaction as ExpenseTransaction;
+      const linkedBoletoId = exp.boletoId || (exp.recurringKey && boletos.some(b => b.id === exp.recurringKey) ? exp.recurringKey : undefined);
+      if (linkedBoletoId) {
+        const boletoRef = doc(firestore, 'contractBoletos', linkedBoletoId);
+        void setDoc(
+          boletoRef,
+          {
+            status: 'pending',
+            expenseId: deleteField(),
+            paidAt: deleteField(),
+            updatedAt: serverTimestamp(),
+            updatedBy: user.uid,
+          },
+          { merge: true }
+        ).catch((err) => console.warn('Não foi possível reverter status do boleto:', err));
+      }
+    }
 
     toast({
         title: 'Transação Excluída',
@@ -273,6 +293,7 @@ export function TransactionsClient({ data, contracts, expenses, userProfile, isL
             <RecurringTransactions 
                 contracts={contracts.filter(c => c.status === 'active')} 
                 expenses={expenses}
+                boletos={boletos}
                 userProfile={userProfile}
                 onDeleteContract={handleDeleteContract}
             />

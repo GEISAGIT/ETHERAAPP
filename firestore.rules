@@ -105,6 +105,132 @@ service cloud.firestore {
       allow write: if isSignedIn() && (isMaster() || hasPermission('contracts', 'edit') || hasPermission('transactions', 'edit'));
     }
 
+    // ===============================================================
+    // Assumed Data Model: contractBoletos
+    // ===============================================================
+    // Collection: contractBoletos
+    // Document ID: {contractId}_{originalDueDate}
+    // Fields:
+    //   - id: string (optional, <= 200 chars)
+    //   - contractId: string (required, immutable, 1..128 chars)
+    //   - contractName: string (required, 1..200 chars)
+    //   - originalDueDate: string (required, immutable, yyyy-MM-dd)
+    //   - dueDate: timestamp (required)
+    //   - amount: number (required, > 0 && <= 1000000000)
+    //   - boletoUrl: string (optional, nullable, <= 2048 chars, '' or http(s)://)
+    //   - boletoFileName: string (optional, nullable, <= 255 chars)
+    //   - digitableLine: string (optional, nullable, <= 120 chars)
+    //   - notes: string (optional, nullable, <= 2000 chars)
+    //   - status: string (required, 'pending' | 'paid')
+    //   - expenseId: string (optional, nullable, <= 128 chars)
+    //   - paidAt: timestamp (optional, nullable)
+    //   - userId: string (required, immutable, 1..128 chars)
+    //   - createdByName: string (optional, nullable, <= 150 chars)
+    //   - createdAt: timestamp (optional, nullable, immutable once set)
+    //   - updatedAt: timestamp (optional, nullable)
+    //   - updatedBy: string (optional, nullable, <= 128 chars)
+    // ===============================================================
+
+    function isValidOptionalBoletoString(data, field, maxLen) {
+      return !(field in data) ||
+        data[field] == null ||
+        (data[field] is string && data[field].size() <= maxLen);
+    }
+
+    function isValidOptionalBoletoTimestamp(data, field) {
+      return !(field in data) ||
+        data[field] == null ||
+        data[field] is timestamp;
+    }
+
+    function isValidContractBoleto(data) {
+      return data.keys().hasOnly([
+          'id',
+          'contractId',
+          'contractName',
+          'originalDueDate',
+          'dueDate',
+          'amount',
+          'boletoUrl',
+          'boletoFileName',
+          'digitableLine',
+          'notes',
+          'status',
+          'expenseId',
+          'paidAt',
+          'userId',
+          'createdByName',
+          'createdAt',
+          'updatedAt',
+          'updatedBy'
+        ]) &&
+        data.keys().hasAll([
+          'contractId',
+          'contractName',
+          'originalDueDate',
+          'dueDate',
+          'amount',
+          'status',
+          'userId'
+        ]) &&
+        isValidOptionalBoletoString(data, 'id', 200) &&
+        data.contractId is string && data.contractId.size() > 0 && data.contractId.size() <= 128 &&
+        data.contractName is string && data.contractName.size() > 0 && data.contractName.size() <= 200 &&
+        data.originalDueDate is string && data.originalDueDate.matches('^\\d{4}-\\d{2}-\\d{2}$') &&
+        data.dueDate is timestamp &&
+        data.amount is number && data.amount > 0 && data.amount <= 1000000000 &&
+        (!('boletoUrl' in data) || data.boletoUrl == null || (
+          data.boletoUrl is string &&
+          data.boletoUrl.size() <= 2048 &&
+          (data.boletoUrl == '' || data.boletoUrl.matches('^https?://.*'))
+        )) &&
+        isValidOptionalBoletoString(data, 'boletoFileName', 255) &&
+        isValidOptionalBoletoString(data, 'digitableLine', 120) &&
+        isValidOptionalBoletoString(data, 'notes', 2000) &&
+        data.status in ['pending', 'paid'] &&
+        isValidOptionalBoletoString(data, 'expenseId', 128) &&
+        isValidOptionalBoletoTimestamp(data, 'paidAt') &&
+        data.userId is string && data.userId.size() > 0 && data.userId.size() <= 128 &&
+        isValidOptionalBoletoString(data, 'createdByName', 150) &&
+        isValidOptionalBoletoTimestamp(data, 'createdAt') &&
+        isValidOptionalBoletoTimestamp(data, 'updatedAt') &&
+        isValidOptionalBoletoString(data, 'updatedBy', 128);
+    }
+
+    match /contractBoletos/{boletoId} {
+      allow read: if isSignedIn() && (
+        isMaster() ||
+        hasPermission('contracts', 'view') ||
+        hasPermission('transactions', 'view') ||
+        (resource != null && resource.data.userId == request.auth.uid)
+      );
+      allow create: if isSignedIn() && (
+        isMaster() ||
+        hasPermission('contracts', 'create') ||
+        hasPermission('contracts', 'edit') ||
+        hasPermission('transactions', 'create') ||
+        hasPermission('transactions', 'edit')
+      ) && (
+        isMaster() || request.resource.data.userId == request.auth.uid
+      ) && isValidContractBoleto(request.resource.data);
+      allow update: if isSignedIn() && (
+        isMaster() ||
+        hasPermission('contracts', 'edit') ||
+        hasPermission('transactions', 'edit') ||
+        hasPermission('transactions', 'create')
+      ) && isValidContractBoleto(request.resource.data) &&
+        request.resource.data.contractId == resource.data.contractId &&
+        request.resource.data.originalDueDate == resource.data.originalDueDate &&
+        request.resource.data.userId == resource.data.userId &&
+        (!('createdAt' in resource.data) || resource.data.createdAt == null || request.resource.data.createdAt == resource.data.createdAt);
+      allow delete: if isSignedIn() && (
+        isMaster() ||
+        hasPermission('contracts', 'delete') ||
+        hasPermission('transactions', 'delete') ||
+        hasPermission('transactions', 'edit')
+      );
+    }
+
     match /attendanceRecords/{recordId} {
       allow read: if isSignedIn() && (isMaster() || hasPermission('timeTracking', 'view') || request.auth.uid == resource.data.employeeId);
       allow create: if isSignedIn() && (isMaster() || hasPermission('timeTracking', 'create') || request.auth.uid == request.resource.data.employeeId);
@@ -199,6 +325,278 @@ service cloud.firestore {
     match /roles/{docId} { 
       allow read: if isSignedIn(); 
       allow write: if isMaster(); 
+    }
+
+    // ===============================================================
+    // Assumed Data Model: professionalPayoutConfigs & professionalPayouts
+    // ===============================================================
+    // Collection: professionalPayoutConfigs
+    // Document ID: {professionalId}
+    // Fields:
+    //   - id: string (optional, nullable, <= 200 chars)
+    //   - professionalId: string (required, immutable, 1..128 chars, == configId)
+    //   - professionalName: string (required, 1..200 chars)
+    //   - linkedUserId: string (optional, nullable, <= 128 chars)
+    //   - linkedUserEmail: string (optional, nullable, <= 200 chars)
+    //   - pixKey: string (optional, nullable, <= 200 chars)
+    //   - executionEnabled: bool (required)
+    //   - executionType: string (required, 'percentage' | 'fixed')
+    //   - executionValue: number (required, >= 0 && <= 1000000000)
+    //   - saleEnabled: bool (required)
+    //   - saleType: string (required, 'percentage' | 'fixed')
+    //   - saleValue: number (required, >= 0 && <= 1000000000)
+    //   - serviceRules: list (optional, nullable, size <= 100)
+    //   - notes: string (optional, nullable, <= 2000 chars)
+    //   - createdAt: timestamp (optional, nullable, immutable once set)
+    //   - updatedAt: timestamp (optional, nullable)
+    //   - updatedBy: string (optional, nullable, <= 128 chars)
+    //
+    // Collection: professionalPayouts
+    // Document ID: auto-generated or deterministic payout ID
+    // Fields:
+    //   - id: string (optional, nullable, <= 200 chars)
+    //   - professionalId: string (required, immutable, 1..128 chars)
+    //   - professionalName: string (required, 1..200 chars)
+    //   - linkedUserId: string (optional, nullable, <= 128 chars)
+    //   - linkedUserEmail: string (optional, nullable, <= 200 chars)
+    //   - appointmentId: string (optional, nullable, <= 128 chars)
+    //   - patientId: string (optional, nullable, <= 128 chars)
+    //   - patientName: string (optional, nullable, <= 200 chars)
+    //   - serviceName: string (required, 1..200 chars)
+    //   - serviceDate: timestamp (required)
+    //   - role: string (required, 'execution' | 'sale')
+    //   - serviceAmount: number (required, >= 0 && <= 1000000000)
+    //   - calculationType: string (required, 'percentage' | 'fixed')
+    //   - calculationRate: number (required, >= 0 && <= 1000000000)
+    //   - payoutAmount: number (required, >= 0 && <= 1000000000)
+    //   - status: string (required, 'pending' | 'paid')
+    //   - paidAt: timestamp (optional, nullable)
+    //   - paymentMethod: string (optional, nullable, <= 60 chars)
+    //   - expenseId: string (optional, nullable, <= 128 chars)
+    //   - notes: string (optional, nullable, <= 2000 chars)
+    //   - manual: bool (optional, nullable)
+    //   - createdAt: timestamp (optional, nullable, immutable once set)
+    //   - createdBy: string (optional, nullable, <= 128 chars)
+    //   - createdByName: string (optional, nullable, <= 150 chars)
+    //   - updatedAt: timestamp (optional, nullable)
+    //   - updatedBy: string (optional, nullable, <= 128 chars)
+    // ===============================================================
+
+    function isValidOptionalPayoutString(data, field, maxLen) {
+      return !(field in data) ||
+        data[field] == null ||
+        (data[field] is string && data[field].size() <= maxLen);
+    }
+
+    function isValidOptionalPayoutTimestamp(data, field) {
+      return !(field in data) ||
+        data[field] == null ||
+        data[field] is timestamp;
+    }
+
+    function isValidOptionalPayoutBool(data, field) {
+      return !(field in data) ||
+        data[field] == null ||
+        data[field] is bool;
+    }
+
+    function isValidPayoutAmount(val) {
+      return val is number && val >= 0 && val <= 1000000000;
+    }
+
+    function isValidProfessionalPayoutConfig(data) {
+      return data.keys().hasOnly([
+          'id',
+          'professionalId',
+          'professionalName',
+          'linkedUserId',
+          'linkedUserEmail',
+          'pixKey',
+          'executionEnabled',
+          'executionType',
+          'executionValue',
+          'saleEnabled',
+          'saleType',
+          'saleValue',
+          'serviceRules',
+          'notes',
+          'createdAt',
+          'updatedAt',
+          'updatedBy'
+        ]) &&
+        data.keys().hasAll([
+          'professionalId',
+          'professionalName',
+          'executionEnabled',
+          'executionType',
+          'executionValue',
+          'saleEnabled',
+          'saleType',
+          'saleValue'
+        ]) &&
+        isValidOptionalPayoutString(data, 'id', 200) &&
+        data.professionalId is string && data.professionalId.size() > 0 && data.professionalId.size() <= 128 &&
+        data.professionalName is string && data.professionalName.size() > 0 && data.professionalName.size() <= 200 &&
+        isValidOptionalPayoutString(data, 'linkedUserId', 128) &&
+        isValidOptionalPayoutString(data, 'linkedUserEmail', 200) &&
+        isValidOptionalPayoutString(data, 'pixKey', 200) &&
+        data.executionEnabled is bool &&
+        data.executionType in ['percentage', 'fixed'] &&
+        isValidPayoutAmount(data.executionValue) &&
+        data.saleEnabled is bool &&
+        data.saleType in ['percentage', 'fixed'] &&
+        isValidPayoutAmount(data.saleValue) &&
+        (!('serviceRules' in data) || data.serviceRules == null || (data.serviceRules is list && data.serviceRules.size() <= 100)) &&
+        isValidOptionalPayoutString(data, 'notes', 2000) &&
+        isValidOptionalPayoutTimestamp(data, 'createdAt') &&
+        isValidOptionalPayoutTimestamp(data, 'updatedAt') &&
+        isValidOptionalPayoutString(data, 'updatedBy', 128);
+    }
+
+    function isValidProfessionalPayout(data) {
+      return data.keys().hasOnly([
+          'id',
+          'professionalId',
+          'professionalName',
+          'linkedUserId',
+          'linkedUserEmail',
+          'appointmentId',
+          'patientId',
+          'patientName',
+          'serviceName',
+          'serviceDate',
+          'role',
+          'serviceAmount',
+          'calculationType',
+          'calculationRate',
+          'payoutAmount',
+          'status',
+          'paidAt',
+          'paymentMethod',
+          'expenseId',
+          'notes',
+          'manual',
+          'createdAt',
+          'createdBy',
+          'createdByName',
+          'updatedAt',
+          'updatedBy'
+        ]) &&
+        data.keys().hasAll([
+          'professionalId',
+          'professionalName',
+          'serviceName',
+          'serviceDate',
+          'role',
+          'serviceAmount',
+          'calculationType',
+          'calculationRate',
+          'payoutAmount',
+          'status'
+        ]) &&
+        isValidOptionalPayoutString(data, 'id', 200) &&
+        data.professionalId is string && data.professionalId.size() > 0 && data.professionalId.size() <= 128 &&
+        data.professionalName is string && data.professionalName.size() > 0 && data.professionalName.size() <= 200 &&
+        isValidOptionalPayoutString(data, 'linkedUserId', 128) &&
+        isValidOptionalPayoutString(data, 'linkedUserEmail', 200) &&
+        isValidOptionalPayoutString(data, 'appointmentId', 128) &&
+        isValidOptionalPayoutString(data, 'patientId', 128) &&
+        isValidOptionalPayoutString(data, 'patientName', 200) &&
+        data.serviceName is string && data.serviceName.size() > 0 && data.serviceName.size() <= 200 &&
+        data.serviceDate is timestamp &&
+        data.role in ['execution', 'sale'] &&
+        isValidPayoutAmount(data.serviceAmount) &&
+        data.calculationType in ['percentage', 'fixed'] &&
+        isValidPayoutAmount(data.calculationRate) &&
+        isValidPayoutAmount(data.payoutAmount) &&
+        data.status in ['pending', 'paid'] &&
+        isValidOptionalPayoutTimestamp(data, 'paidAt') &&
+        isValidOptionalPayoutString(data, 'paymentMethod', 60) &&
+        isValidOptionalPayoutString(data, 'expenseId', 128) &&
+        isValidOptionalPayoutString(data, 'notes', 2000) &&
+        isValidOptionalPayoutBool(data, 'manual') &&
+        isValidOptionalPayoutTimestamp(data, 'createdAt') &&
+        isValidOptionalPayoutString(data, 'createdBy', 128) &&
+        isValidOptionalPayoutString(data, 'createdByName', 150) &&
+        isValidOptionalPayoutTimestamp(data, 'updatedAt') &&
+        isValidOptionalPayoutString(data, 'updatedBy', 128);
+    }
+
+    match /professionalPayoutConfigs/{configId} {
+      allow read: if isSignedIn() && (
+        isMaster() ||
+        hasPermission('payouts', 'view') ||
+        hasPermission('transactions', 'view') ||
+        hasPermission('calendar', 'view') ||
+        hasPermission('consultations', 'view') ||
+        hasPermission('professionals', 'view') ||
+        (resource != null && resource.data.linkedUserId == request.auth.uid) ||
+        (resource != null && resource.data.linkedUserEmail != null && request.auth.token.email != null && request.auth.token.email != '' && resource.data.linkedUserEmail == request.auth.token.email)
+      );
+      allow create: if isSignedIn() && (
+        isMaster() ||
+        hasPermission('payouts', 'create') ||
+        hasPermission('payouts', 'edit') ||
+        hasPermission('transactions', 'edit')
+      ) && isValidProfessionalPayoutConfig(request.resource.data) &&
+        request.resource.data.professionalId == configId;
+      allow update: if isSignedIn() && (
+        isMaster() ||
+        hasPermission('payouts', 'edit') ||
+        hasPermission('transactions', 'edit')
+      ) && isValidProfessionalPayoutConfig(request.resource.data) &&
+        request.resource.data.professionalId == resource.data.professionalId &&
+        (!('createdAt' in resource.data) || resource.data.createdAt == null || request.resource.data.createdAt == resource.data.createdAt);
+      allow delete: if isSignedIn() && (
+        isMaster() ||
+        hasPermission('payouts', 'delete') ||
+        hasPermission('transactions', 'delete')
+      );
+    }
+
+    match /professionalPayouts/{payoutId} {
+      allow read: if isSignedIn() && (
+        isMaster() ||
+        hasPermission('payouts', 'view') ||
+        hasPermission('transactions', 'view') ||
+        hasPermission('calendar', 'view') ||
+        hasPermission('consultations', 'view') ||
+        (resource != null && resource.data.linkedUserId == request.auth.uid) ||
+        (resource != null && resource.data.linkedUserEmail != null && request.auth.token.email != null && request.auth.token.email != '' && resource.data.linkedUserEmail == request.auth.token.email)
+      );
+      allow create: if isSignedIn() && (
+        isMaster() ||
+        hasPermission('payouts', 'create') ||
+        hasPermission('payouts', 'edit') ||
+        hasPermission('transactions', 'create') ||
+        hasPermission('transactions', 'edit') ||
+        (
+          (hasPermission('calendar', 'edit') || hasPermission('consultations', 'create') || hasPermission('consultations', 'edit')) &&
+          request.resource.data.status == 'pending'
+        )
+      ) && isValidProfessionalPayout(request.resource.data);
+      allow update: if isSignedIn() && (
+        isMaster() ||
+        hasPermission('payouts', 'edit') ||
+        hasPermission('transactions', 'edit') ||
+        (
+          (hasPermission('calendar', 'edit') || hasPermission('consultations', 'edit')) &&
+          resource.data.status == 'pending' &&
+          request.resource.data.status == 'pending'
+        )
+      ) && isValidProfessionalPayout(request.resource.data) &&
+        request.resource.data.professionalId == resource.data.professionalId &&
+        (!('createdAt' in resource.data) || resource.data.createdAt == null || request.resource.data.createdAt == resource.data.createdAt);
+      allow delete: if isSignedIn() && (
+        isMaster() ||
+        hasPermission('payouts', 'delete') ||
+        hasPermission('payouts', 'edit') ||
+        hasPermission('transactions', 'delete') ||
+        (
+          (hasPermission('calendar', 'edit') || hasPermission('consultations', 'edit')) &&
+          resource.data.status == 'pending'
+        )
+      );
     }
   }
 }

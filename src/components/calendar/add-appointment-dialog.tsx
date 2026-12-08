@@ -49,6 +49,8 @@ const formSchema = z.object({
   patientId: z.string().min(1, 'Selecione um paciente.'),
   professionalId: z.string().min(1, 'Selecione o profissional.'),
   serviceName: z.string().min(2, 'O serviço é obrigatório.'),
+  serviceValue: z.string().optional(),
+  sellerProfessionalId: z.string().optional(),
   date: z.date({ required_error: 'A data é obrigatória.' }),
   startTime: z.string().min(5, 'Hora de início obrigatória.'),
   endTime: z.string().min(5, 'Hora de término obrigatória.'),
@@ -157,6 +159,8 @@ export function AddAppointmentDialog({
       patientId: '',
       professionalId: '',
       serviceName: '',
+      serviceValue: '',
+      sellerProfessionalId: 'none',
       date: new Date(),
       startTime: '08:00',
       endTime: '09:00',
@@ -211,6 +215,8 @@ export function AddAppointmentDialog({
         patientId: '',
         professionalId: initialData?.professionalId || '',
         serviceName: '',
+        serviceValue: '',
+        sellerProfessionalId: 'none',
         date: initialData?.date || new Date(),
         startTime: initialData?.startTime || '08:00',
         endTime: initialData?.endTime || '09:00',
@@ -338,7 +344,15 @@ export function AddAppointmentDialog({
         return;
       }
 
-      const appointmentData = {
+      const parsedServiceValue = values.serviceValue
+        ? parseFloat(values.serviceValue.replace(',', '.'))
+        : undefined;
+      const sellerProf =
+        values.sellerProfessionalId && values.sellerProfessionalId !== 'none'
+          ? professionals?.find((p) => p.id === values.sellerProfessionalId)
+          : undefined;
+
+      const appointmentData: Record<string, any> = {
         patientId: values.patientId,
         patientName: selectedPatient?.fullName || 'Paciente',
         patientPhone: selectedPatient?.phone || '',
@@ -353,6 +367,15 @@ export function AddAppointmentDialog({
         updatedAt: serverTimestamp(),
         createdBy: currentUser.uid,
       };
+
+      if (parsedServiceValue !== undefined && !Number.isNaN(parsedServiceValue) && parsedServiceValue > 0) {
+        appointmentData.serviceValue = parsedServiceValue;
+      }
+
+      if (sellerProf) {
+        appointmentData.sellerProfessionalId = sellerProf.id;
+        appointmentData.sellerProfessionalName = sellerProf.fullName;
+      }
 
       addDocumentNonBlocking(collection(firestore, 'appointments'), appointmentData);
       
@@ -584,7 +607,57 @@ export function AddAppointmentDialog({
                       render={({ field }) => (
                         <FormItem>
                           <FormLabel>Serviço / Procedimento</FormLabel>
-                          <FormControl><Input placeholder="Ex: Consulta Médica, RPG, etc." {...field} /></FormControl>
+                          <FormControl><Input placeholder="Ex: Consulta, Massagem, RPG..." {...field} /></FormControl>
+                          <FormMessage />
+                        </FormItem>
+                      )}
+                    />
+                  </div>
+
+                  <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
+                    <FormField
+                      control={form.control}
+                      name="serviceValue"
+                      render={({ field }) => (
+                        <FormItem>
+                          <FormLabel>Valor do Serviço (R$) <span className="text-muted-foreground font-normal text-xs">(opcional)</span></FormLabel>
+                          <FormControl>
+                            <Input
+                              type="number"
+                              step="0.01"
+                              min="0"
+                              placeholder="Ex: 250,00"
+                              {...field}
+                            />
+                          </FormControl>
+                          <FormMessage />
+                        </FormItem>
+                      )}
+                    />
+
+                    <FormField
+                      control={form.control}
+                      name="sellerProfessionalId"
+                      render={({ field }) => (
+                        <FormItem>
+                          <FormLabel>Vendedor / Fechou a Venda <span className="text-muted-foreground font-normal text-xs">(opcional)</span></FormLabel>
+                          <Select onValueChange={field.onChange} value={field.value || 'none'}>
+                            <FormControl>
+                              <SelectTrigger>
+                                <SelectValue placeholder="Nenhum (sem comissão de venda)" />
+                              </SelectTrigger>
+                            </FormControl>
+                            <SelectContent>
+                              <SelectItem value="none">Nenhum (sem comissão de venda)</SelectItem>
+                              {(professionals || [])
+                                .filter((p) => p.status === 'active')
+                                .map((p) => (
+                                  <SelectItem key={p.id} value={p.id}>
+                                    {p.fullName}
+                                  </SelectItem>
+                                ))}
+                            </SelectContent>
+                          </Select>
                           <FormMessage />
                         </FormItem>
                       )}

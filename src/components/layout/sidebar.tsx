@@ -38,7 +38,9 @@ import {
   UserRoundPlus,
   CalendarDays,
   Stethoscope,
-  Award
+  Award,
+  HandCoins,
+  ReceiptText
 } from 'lucide-react';
 import Link from 'next/link';
 import { useUser, useFirestore } from '@/firebase';
@@ -53,6 +55,7 @@ const dashboardItem = { key: 'dashboard' as MenuItemKey, href: '/dashboard', lab
 
 const financialMenuItems = [
   { key: 'transactions' as MenuItemKey, href: '/transactions', label: 'Transações', icon: ArrowRightLeft },
+  { key: 'payouts' as MenuItemKey, href: '/payouts', label: 'Repasses e Comissões', icon: HandCoins },
   { key: 'contracts' as MenuItemKey, href: '/settings/contracts', label: 'Contratos', icon: FileText },
   { key: 'expenses' as MenuItemKey, href: '/settings/expenses', label: 'Classificação de Despesas', icon: Tags },
   { key: 'budgets' as MenuItemKey, href: '/budgets', label: 'Orçamentos', icon: PiggyBank },
@@ -73,11 +76,11 @@ const suppliesMenuItems = [
 ];
 
 const operationMenuItems = [
-  { key: 'consultations' as MenuItemKey, href: '/operations/consultation', label: 'Atendimento Clínico', icon: Stethoscope },
+  { key: 'consultations' as MenuItemKey, href: '/operations/consultation', label: 'Atendimento', icon: Stethoscope },
   { key: 'calendar' as MenuItemKey, href: '/operations/calendar', label: 'Agenda', icon: CalendarDays },
   { key: 'activities' as MenuItemKey, href: '/activities', label: 'Gestão de Atividades', icon: ClipboardList },
   { key: 'patients' as MenuItemKey, href: '/operations/patients', label: 'Cadastro de Pacientes', icon: UserRoundPlus },
-  { key: 'professionals' as MenuItemKey, href: '/operations/professionals', label: 'Cadastro de Médicos', icon: Stethoscope },
+  { key: 'professionals' as MenuItemKey, href: '/operations/professionals', label: 'Cadastro de Profissionais', icon: Stethoscope },
   { key: 'specialties' as MenuItemKey, href: '/operations/specialties', label: 'Cadastro de Especialidades', icon: Award },
 ];
 
@@ -87,6 +90,7 @@ const managementMenuItems = [
 ];
 
 const userMenuItems = [
+  { key: 'profile' as MenuItemKey, href: '/my-payouts', label: 'Meus Repasses', icon: ReceiptText },
   { key: 'profile' as MenuItemKey, href: '/profile', label: 'Perfil', icon: User },
   { key: 'settings' as MenuItemKey, href: '/settings', label: 'Configurações', icon: Settings },
 ];

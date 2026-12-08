@@ -94,7 +94,7 @@ function ConsultationPageContent() {
 export default function ConsultationPage() {
   return (
     <AppLayout>
-      <ErrorBoundary fallbackTitle="Módulo de Atendimento Clínico" fallbackDescription="Não foi possível renderizar a tela de atendimento. Verifique sua conexão e permissões.">
+      <ErrorBoundary fallbackTitle="Módulo de Atendimento" fallbackDescription="Não foi possível renderizar a tela de atendimento. Verifique sua conexão e permissões.">
         <Suspense fallback={<div className="flex h-screen items-center justify-center"><Loader2 className="h-8 w-8 animate-spin text-primary" /></div>}>
           <ConsultationPageContent />
         </Suspense>

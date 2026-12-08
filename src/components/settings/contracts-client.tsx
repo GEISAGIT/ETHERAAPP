@@ -1,13 +1,15 @@
 'use client';
-import type { Contract, ContractStatus } from '@/lib/types';
+import type { Contract, ContractBoleto, ContractStatus, ExpenseTransaction } from '@/lib/types';
 import { useState, useMemo } from 'react';
 import { Card, CardContent, CardDescription, CardHeader, CardTitle, CardFooter } from '@/components/ui/card';
 import { Button } from '@/components/ui/button';
-import { PlusCircle, Calendar, Tag, FileText, Repeat, FolderTree, CalendarClock, MoreVertical, Edit, Trash2, CheckCircle2, XCircle, AlertTriangle } from 'lucide-react';
+import { PlusCircle, Calendar, Tag, FileText, Repeat, FolderTree, CalendarClock, MoreVertical, Edit, Trash2, CheckCircle2, XCircle, AlertTriangle, Receipt } from 'lucide-react';
 import { Skeleton } from '../ui/skeleton';
 import { AddContractDialog } from './add-contract-dialog';
 import { EditContractDialog } from './edit-contract-dialog';
 import { DeleteContractAlert } from './delete-contract-alert';
+import { ContractBoletosDialog } from './contract-boletos-dialog';
+import { isRecurringCyclePaid, parseIsoDateLocal } from '@/lib/recurring-utils';
 import { Badge } from '../ui/badge';
 import { format, isAfter } from 'date-fns';
 import { ptBR } from 'date-fns/locale';
@@ -45,14 +47,19 @@ const statusConfig: Record<ContractStatus, { text: string; icon: React.ElementTy
 
 export function ContractsClient({
     contracts,
+    boletos = [],
+    expenses = [],
     isLoading
 }: {
     contracts: Contract[],
+    boletos?: ContractBoleto[],
+    expenses?: ExpenseTransaction[],
     isLoading: boolean
 }) {
   const [isAddDialogOpen, setIsAddDialogOpen] = useState(false);
   const [isEditDialogOpen, setIsEditDialogOpen] = useState(false);
   const [isDeleteDialogOpen, setIsDeleteDialogOpen] = useState(false);
+  const [isBoletosDialogOpen, setIsBoletosDialogOpen] = useState(false);
   const [selectedContract, setSelectedContract] = useState<Contract | null>(null);
   const [searchTerm, setSearchTerm] = useState('');
   const [filterStatus, setFilterStatus] = useState<'all' | ContractStatus>('all');
@@ -62,6 +69,11 @@ export function ContractsClient({
   const handleEditClick = (contract: Contract) => {
     setSelectedContract(contract);
     setIsEditDialogOpen(true);
+  }
+
+  const handleBoletosClick = (contract: Contract) => {
+    setSelectedContract(contract);
+    setIsBoletosDialogOpen(true);
   }
 
   const handleDeleteClick = (contract: Contract) => {
@@ -141,6 +153,13 @@ export function ContractsClient({
         onOpenChange={setIsDeleteDialogOpen}
         onConfirm={handleConfirmDelete}
       />
+      <ContractBoletosDialog
+        open={isBoletosDialogOpen}
+        onOpenChange={setIsBoletosDialogOpen}
+        contract={selectedContract}
+        boletos={boletos}
+        expenses={expenses}
+      />
       <div className="space-y-8">
         <header className="flex flex-col md:flex-row items-start md:items-center justify-between gap-4">
           <div>
@@ -188,15 +207,27 @@ export function ContractsClient({
           <div className="grid grid-cols-1 gap-6 sm:grid-cols-2 lg:grid-cols-3">
             {filteredContracts.map(contract => {
               const StatusIcon = statusConfig[contract.status].icon;
+              const contractBoletos = boletos.filter(b => b.contractId === contract.id);
+              const pendingBoletosCount = contractBoletos.filter(b => {
+                if (b.status === 'paid') return false;
+                return !isRecurringCyclePaid(contract, parseIsoDateLocal(b.originalDueDate), expenses);
+              }).length;
               return (
               <Card key={contract.id} className="flex flex-col">
                 <CardHeader>
                   <div className="flex justify-between items-start">
                     <div className="flex-1 space-y-2">
-                        <Badge className={cn("pointer-events-none", statusConfig[contract.status].className)}>
-                            <StatusIcon className="mr-1 h-3.5 w-3.5" />
-                            {statusConfig[contract.status].text}
-                        </Badge>
+                        <div className="flex flex-wrap items-center gap-2">
+                          <Badge className={cn("pointer-events-none", statusConfig[contract.status].className)}>
+                              <StatusIcon className="mr-1 h-3.5 w-3.5" />
+                              {statusConfig[contract.status].text}
+                          </Badge>
+                          {pendingBoletosCount > 0 && (
+                            <Badge variant="outline" className="border-blue-300 bg-blue-50 text-blue-700 dark:border-blue-800 dark:bg-blue-950/50 dark:text-blue-300 text-[11px]">
+                              {pendingBoletosCount} {pendingBoletosCount === 1 ? 'boleto pendente' : 'boletos pendentes'}
+                            </Badge>
+                          )}
+                        </div>
                         <CardTitle className="font-headline flex items-center gap-2">
                             <FileText className="h-5 w-5 text-primary" />
                             {contract.name}
@@ -212,6 +243,10 @@ export function ContractsClient({
                         </Button>
                       </DropdownMenuTrigger>
                       <DropdownMenuContent align="end">
+                        <DropdownMenuItem onClick={() => handleBoletosClick(contract)}>
+                            <Receipt className="mr-2 h-4 w-4" />
+                            Boletos do Contrato
+                        </DropdownMenuItem>
                         <DropdownMenuItem onClick={() => handleEditClick(contract)}>
                             <Edit className="mr-2 h-4 w-4" />
                             Editar / Renovar
@@ -272,7 +307,22 @@ export function ContractsClient({
                     </div>
                   )}
                 </CardContent>
-                <CardFooter>
+                <CardFooter className="pt-2">
+                  <Button
+                    type="button"
+                    variant="outline"
+                    size="sm"
+                    className="w-full gap-2"
+                    onClick={() => handleBoletosClick(contract)}
+                  >
+                    <Receipt className="h-4 w-4 text-primary" />
+                    Boletos do Contrato
+                    {contractBoletos.length > 0 && (
+                      <Badge variant="secondary" className="ml-auto text-[11px]">
+                        {contractBoletos.length}
+                      </Badge>
+                    )}
+                  </Button>
                 </CardFooter>
               </Card>
             )})}

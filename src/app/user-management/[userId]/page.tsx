@@ -30,6 +30,7 @@ const modules: ModuleConfig[] = [
     permissions: [
       { key: 'dashboard', label: 'Painel Gerencial' },
       { key: 'transactions', label: 'Transações' },
+      { key: 'payouts', label: 'Repasses e Comissões' },
       { key: 'contracts', label: 'Cadastro de Contratos' },
       { key: 'expenses', label: 'Classificação de Despesas' },
       { key: 'budgets', label: 'Orçamentos' },
@@ -53,9 +54,9 @@ const modules: ModuleConfig[] = [
       { key: 'calendar', label: 'Agenda Interativa' },
       { key: 'activities', label: 'Gestão de Atividades' },
       { key: 'patients', label: 'Cadastro de Pacientes' },
-      { key: 'professionals', label: 'Cadastro de Médicos' },
+      { key: 'professionals', label: 'Cadastro de Profissionais' },
       { key: 'specialties', label: 'Cadastro de Especialidades' },
-      { key: 'consultations', label: 'Atendimento Clínico' },
+      { key: 'consultations', label: 'Atendimento' },
     ]
   },
   {

@@ -3,7 +3,7 @@
 import { AppLayout } from '@/components/layout/app-layout';
 import { TransactionsClient } from '@/components/transactions/transactions-client';
 import { useCollection, useUser, useFirestore, useMemoFirebase, useDoc } from '@/firebase';
-import type { Transaction, Contract, ExpenseTransaction, UserProfile } from '@/lib/types';
+import type { Transaction, Contract, ContractBoleto, ExpenseTransaction, UserProfile } from '@/lib/types';
 import { useMemo } from 'react';
 import { collection, query, doc, where } from 'firebase/firestore';
 
@@ -43,9 +43,21 @@ export default function TransactionsPage() {
       : query(collection(firestore, 'contracts'), where('userId', '==', user.uid));
   }, [firestore, user, userProfile]);
 
+  const boletosQuery = useMemoFirebase(() => {
+    if (!firestore || !user || !userProfile) return null;
+    const canViewAll =
+      userProfile.role === 'admin' ||
+      userProfile.permissions?.transactions?.view ||
+      userProfile.permissions?.contracts?.view;
+    return canViewAll
+      ? query(collection(firestore, 'contractBoletos'))
+      : query(collection(firestore, 'contractBoletos'), where('userId', '==', user.uid));
+  }, [firestore, user, userProfile]);
+
   const { data: incomesData, isLoading: incomesLoading } = useCollection<Omit<Transaction, 'type'>>(incomesQuery);
   const { data: expensesData, isLoading: expensesLoading } = useCollection<ExpenseTransaction>(expensesQuery);
   const { data: contractsData, isLoading: contractsLoading } = useCollection<Contract>(contractsQuery);
+  const { data: boletosData, isLoading: boletosLoading } = useCollection<ContractBoleto>(boletosQuery);
   
   const data = useMemo(() => {
     if (!user) return [];
@@ -59,7 +71,7 @@ export default function TransactionsPage() {
     return combined;
   }, [incomesData, expensesData, user]);
 
-  const isLoading = incomesLoading || expensesLoading || contractsLoading || profileLoading;
+  const isLoading = incomesLoading || expensesLoading || contractsLoading || boletosLoading || profileLoading;
 
   return (
     <AppLayout>
@@ -67,6 +79,7 @@ export default function TransactionsPage() {
         data={data ?? []} 
         contracts={contractsData ?? []}
         expenses={expensesData ?? []}
+        boletos={boletosData ?? []}
         userProfile={userProfile}
         isLoading={isLoading} 
       />

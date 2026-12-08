@@ -3,7 +3,7 @@
 import type { Transaction, ExpenseTransaction, UserProfile } from '@/lib/types';
 import { Badge } from '@/components/ui/badge';
 import { Timestamp } from 'firebase/firestore';
-import { MoreHorizontal, Edit, Trash2, Info, Paperclip } from 'lucide-react';
+import { MoreHorizontal, Edit, Trash2, Info, Paperclip, FileText } from 'lucide-react';
 import { Button } from '@/components/ui/button';
 import {
     DropdownMenu,
@@ -35,16 +35,24 @@ const formatDate = (timestamp?: Timestamp) => {
 const DescriptionCell = ({ transaction }: { transaction: Transaction }) => {
     const isExpense = transaction.type === 'expense';
     const receiptUrl = isExpense ? (transaction as ExpenseTransaction).receiptUrl : undefined;
+    const boletoUrl = isExpense ? (transaction as ExpenseTransaction).boletoUrl : undefined;
 
     return (
-        <div className="flex items-center gap-2">
+        <div className="flex items-center gap-1.5">
             <span className="max-w-[200px] truncate" title={transaction.description}>
                 {transaction.description}
             </span>
+             {boletoUrl && (
+                <Button variant="ghost" size="icon" className="h-6 w-6" asChild title="Abrir boleto vinculado">
+                    <Link href={boletoUrl} target="_blank" rel="noopener noreferrer">
+                        <FileText className="h-3.5 w-3.5 text-blue-600 dark:text-blue-400" />
+                    </Link>
+                </Button>
+            )}
              {receiptUrl && (
-                <Button variant="ghost" size="icon" className="h-6 w-6" asChild>
+                <Button variant="ghost" size="icon" className="h-6 w-6" asChild title="Abrir comprovante de pagamento">
                     <Link href={receiptUrl} target="_blank" rel="noopener noreferrer">
-                        <Paperclip className="h-3.5 w-3.5 text-muted-foreground" />
+                        <Paperclip className="h-3.5 w-3.5 text-emerald-600 dark:text-emerald-400" />
                     </Link>
                 </Button>
             )}

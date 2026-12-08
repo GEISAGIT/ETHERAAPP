@@ -29,6 +29,8 @@ export type ExpenseTransaction = {
   costType?: 'fixed' | 'variable';
   notes?: string;
   receiptUrl?: string;
+  boletoUrl?: string;
+  boletoId?: string;
   contractId?: string;
   recurringDueDate?: string;
   recurringKey?: string;
@@ -84,6 +86,7 @@ export type Permissions = {
   // Financeiro
   dashboard: CrudActions;
   transactions: CrudActions;
+  payouts?: CrudActions;
   contracts: CrudActions;
   expenses: CrudActions;
   budgets: CrudActions;
@@ -139,6 +142,29 @@ export type Role = {
 export type MenuItemKey = keyof Permissions;
 
 export type ContractStatus = 'active' | 'cancelled' | 'expired';
+
+export type ContractBoletoStatus = 'pending' | 'paid';
+
+export type ContractBoleto = {
+  id: string; // `${contractId}_${originalDueDate}`
+  contractId: string;
+  contractName: string;
+  originalDueDate: string; // 'yyyy-MM-dd'
+  dueDate: Timestamp;
+  amount: number;
+  boletoUrl?: string;
+  boletoFileName?: string;
+  digitableLine?: string;
+  notes?: string;
+  status: ContractBoletoStatus;
+  expenseId?: string;
+  paidAt?: Timestamp;
+  userId: string;
+  createdByName?: string;
+  createdAt?: Timestamp;
+  updatedAt?: Timestamp;
+  updatedBy?: string;
+};
 
 export type Contract = {
   id: string;
@@ -472,6 +498,9 @@ export type Appointment = {
   professionalId: string;
   professionalName: string;
   serviceName: string;
+  serviceValue?: number;
+  sellerProfessionalId?: string;
+  sellerProfessionalName?: string;
   startTime: Timestamp;
   endTime: Timestamp;
   status: AppointmentStatus;
@@ -554,6 +583,67 @@ export type Specialty = {
   description?: string;
   createdAt: Timestamp;
   updatedAt: Timestamp;
+};
+
+export type PayoutCalculationType = 'percentage' | 'fixed';
+export type PayoutRole = 'execution' | 'sale';
+export type PayoutStatus = 'pending' | 'paid';
+
+export type PayoutServiceRule = {
+  id: string;
+  serviceName: string;
+  role: PayoutRole;
+  type: PayoutCalculationType;
+  value: number;
+};
+
+export type ProfessionalPayoutConfig = {
+  id: string; // professionalId
+  professionalId: string;
+  professionalName: string;
+  linkedUserId?: string;
+  linkedUserEmail?: string;
+  pixKey?: string;
+  executionEnabled: boolean;
+  executionType: PayoutCalculationType;
+  executionValue: number;
+  saleEnabled: boolean;
+  saleType: PayoutCalculationType;
+  saleValue: number;
+  serviceRules?: PayoutServiceRule[];
+  notes?: string;
+  createdAt?: Timestamp;
+  updatedAt?: Timestamp;
+  updatedBy?: string;
+};
+
+export type ProfessionalPayout = {
+  id: string;
+  professionalId: string;
+  professionalName: string;
+  linkedUserId?: string;
+  linkedUserEmail?: string;
+  appointmentId?: string;
+  patientId?: string;
+  patientName?: string;
+  serviceName: string;
+  serviceDate: Timestamp;
+  role: PayoutRole;
+  serviceAmount: number;
+  calculationType: PayoutCalculationType;
+  calculationRate: number;
+  payoutAmount: number;
+  status: PayoutStatus;
+  paidAt?: Timestamp;
+  paymentMethod?: string;
+  expenseId?: string;
+  notes?: string;
+  manual?: boolean;
+  createdAt?: Timestamp;
+  createdBy?: string;
+  createdByName?: string;
+  updatedAt?: Timestamp;
+  updatedBy?: string;
 };
 
 

@@ -27,7 +27,8 @@ import { format } from 'date-fns';
 import { ptBR } from 'date-fns/locale';
 import { cn } from '@/lib/utils';
 import { useFirestore, useUser, updateDocumentNonBlocking, addDocumentNonBlocking } from '@/firebase';
-import { doc, serverTimestamp, collection, Timestamp } from 'firebase/firestore';
+import { doc, serverTimestamp, collection, Timestamp, updateDoc } from 'firebase/firestore';
+import { syncPayoutsForAppointment } from '@/lib/payout-utils';
 import { useToast } from '@/hooks/use-toast';
 import { AnamnesisForm } from './anamnesis-form';
 
@@ -129,6 +130,25 @@ export function ConsultationClient({ appointments, consultations, patients = [],
         updatedAt: serverTimestamp(),
         updatedBy: user.uid,
       });
+
+      if (paymentAppointment.id && !paymentAppointment.id.startsWith('walkin-')) {
+        try {
+          await updateDoc(doc(firestore, 'appointments', paymentAppointment.id), {
+            serviceValue: amountNum,
+            updatedAt: serverTimestamp(),
+          });
+          if (paymentAppointment.status === 'finished') {
+            await syncPayoutsForAppointment({
+              firestore,
+              appointment: { ...paymentAppointment, serviceValue: amountNum },
+              currentUser: user,
+              serviceAmountOverride: amountNum,
+            });
+          }
+        } catch (syncErr) {
+          console.warn('Não foi possível sincronizar repasse ao cobrar:', syncErr);
+        }
+      }
 
       toast({ title: 'Pagamento Registrado!', description: `Receita de R$ ${amountNum.toFixed(2)} salva no financeiro.` });
       setIsPaymentOpen(false);
@@ -492,7 +512,7 @@ export function ConsultationClient({ appointments, consultations, patients = [],
 
       <div className="flex flex-col sm:flex-row items-start sm:items-center justify-between gap-4">
         <header>
-          <h1 className="font-headline text-3xl font-bold tracking-tight text-primary">Atendimento Clínico</h1>
+          <h1 className="font-headline text-3xl font-bold tracking-tight text-primary">Atendimento</h1>
           <p className="text-muted-foreground">Gerencie o fluxo de pacientes, anamnese e histórico clínico.</p>
         </header>
         <Button 

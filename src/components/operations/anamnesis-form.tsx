@@ -42,10 +42,11 @@ import {
   Weight,
   Gauge
 } from 'lucide-react';
-import { useFirestore } from '@/firebase';
+import { useFirestore, useUser } from '@/firebase';
 import { collection, doc, serverTimestamp, Timestamp, addDoc, updateDoc } from 'firebase/firestore';
 import { useToast } from '@/hooks/use-toast';
 import type { Appointment, Consultation } from '@/lib/types';
+import { syncPayoutsForAppointment } from '@/lib/payout-utils';
 import { Badge } from '@/components/ui/badge';
 import { ScrollArea } from '@/components/ui/scroll-area';
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select';
@@ -90,6 +91,7 @@ export function AnamnesisForm({ appointment, onComplete, onCancel }: AnamnesisFo
   const [newProductPrice, setNewProductPrice] = useState('');
 
   const firestore = useFirestore();
+  const { user } = useUser();
   const { toast } = useToast();
 
   const form = useForm<AnamnesisValues>({
@@ -180,13 +182,20 @@ export function AnamnesisForm({ appointment, onComplete, onCancel }: AnamnesisFo
       const docRef = await addDoc(collection(firestore, 'consultations'), consultationData);
       console.log('Consulta registrada com sucesso! ID:', docRef.id);
 
-      // Finaliza o agendamento se for um agendamento real
+      // Finaliza o agendamento se for um agendamento real e vincula o repasse do profissional
       if (appointment.id && !appointment.id.startsWith('walkin-')) {
         try {
           await updateDoc(doc(firestore, 'appointments', appointment.id), {
             status: 'finished',
             updatedAt: serverTimestamp()
           });
+          if (user) {
+            await syncPayoutsForAppointment({
+              firestore,
+              appointment: { ...appointment, status: 'finished' },
+              currentUser: user,
+            });
+          }
         } catch (appErr) {
           console.warn('Agendamento não atualizado:', appErr);
         }
